@@ -1,0 +1,25 @@
+# Yerel ve üretim gizli yapılandırma dosyaları
+config.php
+config.local.php
+.env
+.env.*
+
+# Yerel SQLite veritabanı ve günlükler
+storage/*.sqlite
+storage/*.sqlite3
+storage/*.sqlite-journal
+storage/*.sqlite-wal
+storage/*.sqlite-shm
+storage/*.db
+storage/logs/*
+!storage/logs/.gitkeep
+
+# Geçici ve geliştirme dosyaları
+.DS_Store
+Thumbs.db
+node_modules/
+vendor/
+*.log
+*.bak
+*.swp
+*~

@@ -1,0 +1,135 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Öğrenciler JSON API uç noktası.
+ * GET  ?islem=liste         (q, durum, okul_id, guzergah_id, arac_id, isletme_id, aktif)
+ * GET  ?islem=detay&id=...
+ * POST islem=kaydet         (yeni / güncelle, CSRF zorunlu)
+ * POST islem=sil            (id, CSRF zorunlu)
+ * POST islem=durum_degistir (id, aktif, pasif_aylar_da_pasif?, CSRF zorunlu)
+ */
+
+define('SERVIS_API', true);
+require_once dirname(__DIR__) . '/includes/bootstrap.php';
+
+giris_zorunlu(true);
+
+$metot = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+$islem = trim((string)istek_param('islem', $metot === 'GET' ? 'liste' : ''));
+
+try {
+    switch ($islem) {
+        case 'liste':
+            yetki_zorunlu('ogrenci_gor', true);
+            $filtre = [
+                'q' => trim((string)istek_param('q', '')),
+                'durum' => trim((string)istek_param('durum', '')),
+                'okul_id' => istek_param('okul_id'),
+                'guzergah_id' => istek_param('guzergah_id'),
+                'arac_id' => istek_param('arac_id'),
+                'aktif' => istek_param('aktif'),
+            ];
+            if (super_admin_mi()) {
+                $istenenIsletme = istek_param('isletme_id');
+                if ($istenenIsletme !== null && $istenenIsletme !== '') {
+                    $filtre['isletme_id'] = (int)$istenenIsletme;
+                }
+            }
+
+            $liste = ogrenci_listele($filtre);
+            $topKalanK = 0;
+            $topGecikenK = 0;
+            foreach ($liste as $satir) {
+                $topKalanK += kurus_yap($satir['kalan_borc']);
+                $topGecikenK += kurus_yap($satir['geciken_borc']);
+            }
+
+            json_yanit(true, 'Öğrenci listesi getirildi.', [
+                'liste' => $liste,
+                'adet' => count($liste),
+                'toplam_kalan' => kurus_dan_tl($topKalanK),
+                'toplam_geciken' => kurus_dan_tl($topGecikenK),
+            ]);
+
+        case 'detay':
+            yetki_zorunlu('ogrenci_gor', true);
+            $id = (int)istek_param('id', 0);
+            if ($id <= 0) {
+                json_yanit(false, 'Geçerli bir öğrenci ID belirtilmelidir.', [], 400);
+            }
+            $detay = ogrenci_getir($id);
+            if (!$detay) {
+                json_yanit(false, 'Öğrenci bulunamadı veya erişim yetkiniz yok.', [], 404);
+            }
+            json_yanit(true, 'Öğrenci detayı getirildi.', $detay);
+
+        case 'kaydet':
+            if ($metot !== 'POST') {
+                json_yanit(false, 'Bu işlem için POST metodu kullanılmalıdır.', [], 405);
+            }
+            csrf_zorunlu(true);
+
+            $id = (int)istek_param('id', 0);
+            if ($id > 0) {
+                yetki_zorunlu('ogrenci_duzenle', true);
+            } else {
+                yetki_zorunlu('ogrenci_ekle', true);
+            }
+
+            $json = istek_json();
+            $kaynak = !empty($json) ? $json : $_POST;
+            $kayitId = ogrenci_kaydet($kaynak, $id > 0 ? $id : null);
+            $detay = ogrenci_getir($kayitId) ?? ['id' => $kayitId];
+
+            $mesaj = $id > 0
+                ? 'Öğrenci bilgileri güncellendi ve aylık borçlar senkronize edildi.'
+                : 'Öğrenci kaydedildi ve aylık borç planı oluşturuldu.';
+            json_yanit(true, $mesaj, $detay);
+
+        case 'durum_degistir':
+            if ($metot !== 'POST') {
+                json_yanit(false, 'Bu işlem için POST metodu kullanılmalıdır.', [], 405);
+            }
+            csrf_zorunlu(true);
+            yetki_zorunlu('ogrenci_duzenle', true);
+
+            $id = (int)istek_param('id', 0);
+            if ($id <= 0) {
+                json_yanit(false, 'Geçerli bir öğrenci ID belirtilmelidir.', [], 400);
+            }
+            $aktifHam = istek_param('aktif', 0);
+            $aktif = in_array(strtolower((string)$aktifHam), ['1', 'true', 'aktif', 'yes', 'on'], true);
+            $pasifAylar = in_array(strtolower((string)istek_param('pasif_aylar_da_pasif', '0')), ['1', 'true', 'yes'], true);
+
+            $guncel = ogrenci_durum_degistir($id, $aktif, $pasifAylar);
+            json_yanit(
+                true,
+                $aktif ? 'Öğrenci aktif duruma getirildi.' : 'Öğrenci pasif duruma alındı.',
+                $guncel
+            );
+
+        case 'sil':
+            if ($metot !== 'POST') {
+                json_yanit(false, 'Bu işlem için POST metodu kullanılmalıdır.', [], 405);
+            }
+            csrf_zorunlu(true);
+            yetki_zorunlu('ogrenci_sil', true);
+
+            $id = (int)istek_param('id', 0);
+            if ($id <= 0) {
+                json_yanit(false, 'Geçerli bir öğrenci ID belirtilmelidir.', [], 400);
+            }
+            ogrenci_sil($id);
+            json_yanit(true, 'Öğrenci kaydı silindi.', ['id' => $id]);
+
+        default:
+            json_yanit(false, 'Geçersiz işlem parametresi.', [], 400);
+    }
+} catch (InvalidArgumentException | RuntimeException $e) {
+    json_yanit(false, $e->getMessage(), [], hata_kodu_ayikla($e, 400));
+} catch (Throwable $e) {
+    error_log('[api/ogrenciler] ' . $e->getMessage());
+    $mesaj = app_debug_mi() ? $e->getMessage() : 'İşlem sırasında beklenmeyen bir sunucu hatası oluştu.';
+    json_yanit(false, $mesaj, [], 500);
+}

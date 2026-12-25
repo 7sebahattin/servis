@@ -1,0 +1,90 @@
+name: FTPS Deploy (servis.scai.tr)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-servis-scai-tr
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: PHP Sözdizimi Kontrolü ve FTPS Dağıtımı
+    runs-on: ubuntu-latest
+
+    env:
+      FTP_HOST: ftp.derspros.com.tr
+      REMOTE_DIR: servis.scai.tr
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: PHP kurulumu
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          tools: none
+
+      - name: PHP sözdizimi kontrolü (php -l)
+        run: |
+          set -euo pipefail
+          find . -type f -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
+
+      - name: lftp kurulumu
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lftp
+
+      - name: FTPS ile sunucuya dağıt (lftp TLS)
+        env:
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASS: ${{ secrets.FTP_PASS }}
+          SECRET_FTP_HOST: ${{ secrets.FTP_HOST }}
+        run: |
+          set -euo pipefail
+          HOST="${SECRET_FTP_HOST:-$FTP_HOST}"
+          if [ -z "${FTP_USER:-}" ] || [ -z "${FTP_PASS:-}" ]; then
+            echo "Hata: FTP_USER ve FTP_PASS repository secret değerleri tanımlı olmalıdır." >&2
+            exit 1
+          fi
+
+          lftp -u "$FTP_USER","$FTP_PASS" "$HOST" <<EOF
+          set cmd:fail-exit yes
+          set ftp:ssl-force true
+          set ftp:ssl-allow true
+          set ftp:ssl-protect-data true
+          set ssl:verify-certificate false
+          set ftp:passive-mode true
+          set net:timeout 30
+          set net:max-retries 3
+          set net:reconnect-interval-base 5
+          mkdir -p "$REMOTE_DIR"
+          mirror --reverse --verbose --delete --parallel=2 \
+            --exclude-glob .git \
+            --exclude-glob .git/ \
+            --exclude-glob .github \
+            --exclude-glob .github/ \
+            --exclude-glob .gitignore \
+            --exclude-glob .env \
+            --exclude-glob .env.* \
+            --exclude-glob config.php \
+            --exclude-glob config.local.php \
+            --exclude-glob storage \
+            --exclude-glob storage/ \
+            --exclude-glob tests \
+            --exclude-glob tests/ \
+            --exclude-glob docs \
+            --exclude-glob docs/ \
+            --exclude-glob README.md \
+            --exclude-glob '*.sqlite' \
+            --exclude-glob '*.sqlite3' \
+            --exclude-glob '*.db' \
+            --exclude-glob '*.log' \
+            --exclude-glob node_modules/ \
+            ./ "$REMOTE_DIR"
+          bye
+          EOF

@@ -1,0 +1,26 @@
+{
+  "name": "Okul Servisi Takip",
+  "short_name": "Servis Takip",
+  "description": "Okul servisi öğrenci, aylık borç, tahsilat ve WhatsApp dekont takip sistemi",
+  "lang": "tr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#13233A",
+  "background_color": "#F5F7FB",
+  "icons": [
+    {
+      "src": "assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
