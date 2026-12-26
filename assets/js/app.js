@@ -32,24 +32,29 @@
         }
     }
 
-    function sayiyaCevir(val) {
-        if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
-        var s = String(val ?? '').trim();
-        if (!s) return 0;
-        s = s.replace(/[₺TLtl\s\u00A0]/g, '');
-        var sonNokta = s.lastIndexOf('.');
-        var sonVirgul = s.lastIndexOf(',');
-        if (sonNokta !== -1 && sonVirgul !== -1) {
-            if (sonVirgul > sonNokta) {
-                s = s.replace(/\./g, '').replace(',', '.');
-            } else {
-                s = s.replace(/,/g, '');
-            }
-        } else if (sonVirgul !== -1) {
+    /**
+     * Kullanıcının yazdığı tutarı çözer (sunucudaki tutar_coz ile aynı kurallar).
+     * "2500", "2500,50", "2.500", "2.500,50" geçerlidir; boş/anlaşılmayan girişte null döner.
+     */
+    function tutarCoz(val) {
+        if (typeof val === 'number') return Number.isFinite(val) ? Math.round(val * 100) / 100 : null;
+        var s = String(val ?? '').replace(/₺|TL|\s/gi, '');
+        if (/^[1-9]\d{0,2}(\.\d{3})+(,\d{1,2})?$/.test(s)) {
+            s = s.replace(/\./g, '').replace(',', '.');
+        } else if (/^[1-9]\d{0,2}(,\d{3})+(\.\d{1,2})?$/.test(s)) {
+            s = s.replace(/,/g, '');
+        } else if (/^\d+([.,]\d{1,2})?$/.test(s)) {
             s = s.replace(',', '.');
+        } else {
+            return null;
         }
-        var num = parseFloat(s);
-        return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
+        return Math.round(parseFloat(s) * 100) / 100;
+    }
+
+    /** Sayıyı tutar giriş kutusunda gösterilecek biçime çevirir: 2500.5 -> "2500,50" */
+    function tutarYaz(n) {
+        var val = Number(n);
+        return (Number.isFinite(val) ? val : 0).toFixed(2).replace('.', ',');
     }
 
     function tarih(iso) {
@@ -424,7 +429,8 @@
         esc: esc,
         csrfToken: csrfToken,
         para: para,
-        sayiyaCevir: sayiyaCevir,
+        tutarCoz: tutarCoz,
+        tutarYaz: tutarYaz,
         tarih: tarih,
         tarihSaat: tarihSaat,
         waTel: waTel,

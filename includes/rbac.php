@@ -215,8 +215,18 @@ function rol_getir(int $id): ?array
     return $satir;
 }
 
+/** Roller tüm işletmelerce ortak kullanılır; bu yüzden yalnızca Süper Yönetici değiştirebilir. */
+function rol_yonetimi_zorunlu(): void
+{
+    $kullanici = aktif_kullanici();
+    if ($kullanici !== null && !super_admin_mi($kullanici)) {
+        throw new RuntimeException('Roller tüm işletmelerde ortaktır; yalnızca Süper Yönetici değiştirebilir.', 403);
+    }
+}
+
 function rol_kaydet(array $veri, ?int $id = null): int
 {
+    rol_yonetimi_zorunlu();
     $pdo = db();
     $ad = trim((string)($veri['ad'] ?? ''));
     if ($ad === '') {
@@ -307,6 +317,7 @@ function rol_kaydet(array $veri, ?int $id = null): int
 
 function rol_sil(int $id): void
 {
+    rol_yonetimi_zorunlu();
     $rol = rol_getir($id);
     if (!$rol) {
         throw new RuntimeException('Silinecek rol bulunamadı.', 404);

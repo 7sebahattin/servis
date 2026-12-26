@@ -47,7 +47,15 @@ function ogrenci_tanim_dogrula(?int $tanimId, string $tip, int $isletmeId): ?int
     return (int)$row['id'];
 }
 
-function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, bool $ucretDegisti = false): array
+/**
+ * Öğrencinin aylık borç satırlarını dönemi, ücreti ve aktifliği ile eşitler.
+ * - Ödemesi olan aylar hiç değişmez.
+ * - $ucretDegisimi ['eski' => TL, 'ay' => 'YYYY-MM']: yeni ücret yalnızca bu aydan itibaren,
+ *   tutarı elle girilmemiş (ozel_tutar = 0) aylara uygulanır.
+ * - $pasifeAlindi: bu aydan sonraki ödemesiz aylar kapatılır; bu aya kadar olan borç kalır.
+ * - Sistemin kapattığı aylar (oto_pasif = 1) öğrenci aktifken yeniden açılır; elle kapatılanlar açılmaz.
+ */
+function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, ?array $ucretDegisimi = null, bool $pasifeAlindi = false): array
 {
     $pdo = db();
     $stmt = $pdo->prepare(
@@ -68,7 +76,9 @@ function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, bool $ucretDegisti
         throw new InvalidArgumentException('Geçerli bir dönem başlangıç ve bitiş tarihi aralığı belirtilmelidir.', 400);
     }
 
-    $mevcutStmt = $pdo->prepare('SELECT * FROM ogrenci_aylik_borclar WHERE ogrenci_id = ?');
+    // Aynı anda alınan bir ödemenin üzerine yazmamak için borç satırlarını kilitle
+    $forUpdate = db_is_sqlite() ? '' : ' FOR UPDATE';
+    $mevcutStmt = $pdo->prepare("SELECT * FROM ogrenci_aylik_borclar WHERE ogrenci_id = ? ORDER BY id{$forUpdate}");
     $mevcutStmt->execute([$ogrenciId]);
     $mevcutlar = [];
     foreach ($mevcutStmt->fetchAll() as $satir) {
@@ -82,20 +92,24 @@ function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, bool $ucretDegisti
         'silinen' => 0,
         'pasife_alinan' => 0,
         'korunan' => 0,
+        'kapatilan_aylar' => [],
+        'acilan_aylar' => [],
     ];
+    $aktif = (int)$ogrenci['aktif'] === 1;
+    $buAy = date('Y-m');
 
     $insertStmt = $pdo->prepare(
         'INSERT INTO ogrenci_aylik_borclar
-         (isletme_id, ogrenci_id, donem_ay, ay_adi, tutar, indirim, odenen, durum, aciklama, olusturma_tarihi, guncelleme_tarihi)
-         VALUES (?, ?, ?, ?, ?, 0, 0, ?, \'\', ?, ?)'
+         (isletme_id, ogrenci_id, donem_ay, ay_adi, tutar, indirim, odenen, durum, oto_pasif, aciklama, olusturma_tarihi, guncelleme_tarihi)
+         VALUES (?, ?, ?, ?, ?, 0, 0, ?, ?, \'\', ?, ?)'
     );
     $updateStmt = $pdo->prepare(
         'UPDATE ogrenci_aylik_borclar
-         SET tutar = ?, indirim = ?, durum = ?, ay_adi = ?, guncelleme_tarihi = ?
+         SET tutar = ?, indirim = ?, durum = ?, oto_pasif = ?, ay_adi = ?, guncelleme_tarihi = ?
          WHERE id = ?'
     );
     $pasifStmt = $pdo->prepare(
-        'UPDATE ogrenci_aylik_borclar SET durum = \'pasif\', guncelleme_tarihi = ? WHERE id = ?'
+        'UPDATE ogrenci_aylik_borclar SET durum = \'pasif\', oto_pasif = 1, guncelleme_tarihi = ? WHERE id = ?'
     );
     $kalemSayiStmt = $pdo->prepare('SELECT COUNT(*) FROM tahsilat_kalemleri WHERE borc_id = ?');
     $deleteStmt = $pdo->prepare('DELETE FROM ogrenci_aylik_borclar WHERE id = ?');
@@ -103,10 +117,9 @@ function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, bool $ucretDegisti
     foreach ($yeniAylar as $ym) {
         $ayAdi = ay_adi_tr($ym);
         if (!isset($mevcutlar[$ym])) {
-            $durum = ((int)$ogrenci['aktif'] === 1)
-                ? ($ucretKurus === 0 ? 'odendi' : 'bekliyor')
-                : 'pasif';
-            $insertStmt->execute([$isletmeId, $ogrenciId, $ym, $ayAdi, $ucretTl, $durum, $simdi, $simdi]);
+            $ayTl = $ucretDegisimi !== null && $ym < $ucretDegisimi['ay'] ? (float)$ucretDegisimi['eski'] : $ucretTl;
+            $durum = $aktif ? (kurus_yap($ayTl) === 0 ? 'odendi' : 'bekliyor') : 'pasif';
+            $insertStmt->execute([$isletmeId, $ogrenciId, $ym, $ayAdi, $ayTl, $durum, $aktif ? 0 : 1, $simdi, $simdi]);
             $rapor['eklenen']++;
             continue;
         }
@@ -127,7 +140,27 @@ function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, bool $ucretDegisti
         $yeniIndirimKurus = $indirimKurus;
         $degisti = false;
 
-        if ($ucretDegisti && $eskiDurum !== 'pasif' && $tutarKurus !== $ucretKurus) {
+        $eskiOto = (int)$m['oto_pasif'];
+        $yeniOto = $eskiOto;
+        $hedefDurum = $eskiDurum;
+        if ($aktif && $eskiOto === 1) {
+            $yeniOto = 0;
+            if ($eskiDurum === 'pasif') {
+                $hedefDurum = 'bekliyor';
+                $rapor['acilan_aylar'][] = $ym;
+            }
+        } elseif ($pasifeAlindi && $eskiDurum === 'bekliyor' && $ym > $buAy) {
+            $hedefDurum = 'pasif';
+            $yeniOto = 1;
+            $rapor['kapatilan_aylar'][] = $ym;
+        }
+
+        if ($ucretDegisimi !== null
+            && $ym >= $ucretDegisimi['ay']
+            && (int)$m['ozel_tutar'] !== 1
+            && ($eskiDurum !== 'pasif' || $eskiOto === 1)
+            && $tutarKurus !== $ucretKurus
+        ) {
             $yeniTutarKurus = $ucretKurus;
             if ($yeniIndirimKurus > $yeniTutarKurus) {
                 $yeniIndirimKurus = $yeniTutarKurus;
@@ -135,12 +168,13 @@ function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, bool $ucretDegisti
             $degisti = true;
         }
 
-        $yeniDurum = borc_durum_hesapla($yeniTutarKurus, $yeniIndirimKurus, $odenenKurus, $eskiDurum);
-        if ($degisti || $yeniDurum !== $eskiDurum || (string)$m['ay_adi'] !== $ayAdi) {
+        $yeniDurum = borc_durum_hesapla($yeniTutarKurus, $yeniIndirimKurus, $odenenKurus, $hedefDurum);
+        if ($degisti || $yeniOto !== $eskiOto || $yeniDurum !== $eskiDurum || (string)$m['ay_adi'] !== $ayAdi) {
             $updateStmt->execute([
                 kurus_dan_tl($yeniTutarKurus),
                 kurus_dan_tl($yeniIndirimKurus),
                 $yeniDurum,
+                $yeniOto,
                 $ayAdi,
                 $simdi,
                 (int)$m['id'],
@@ -608,7 +642,7 @@ function ogrenci_getir(int $id): ?array
     return $ogrenci;
 }
 
-function ogrenci_kaydet(array $veri, ?int $id = null): int
+function ogrenci_kaydet(array $veri, ?int $id = null, ?array &$senkron = null): int
 {
     $pdo = db();
     $kullanici = aktif_kullanici();
@@ -626,32 +660,21 @@ function ogrenci_kaydet(array $veri, ?int $id = null): int
         }
     }
 
-    $adSoyad = trim((string)($veri['ad_soyad'] ?? ($mevcut['ad_soyad'] ?? '')));
+    $adSoyad = metin_sinirli($veri['ad_soyad'] ?? ($mevcut['ad_soyad'] ?? ''), 150, 'Öğrenci adı soyadı');
     if ($adSoyad === '') {
         throw new InvalidArgumentException('Öğrenci adı soyadı zorunludur.', 400);
     }
 
     $aylikUcret = array_key_exists('aylik_ucret', $veri)
-        ? sayi_parse($veri['aylik_ucret'])
-        : ($mevcut ? sayi_parse($mevcut['aylik_ucret']) : 0.0);
-    if ($aylikUcret < 0) {
-        throw new InvalidArgumentException('Aylık ücret negatif olamaz.', 400);
-    }
+        ? tutar_zorunlu($veri['aylik_ucret'], 'Aylık ücret')
+        : ($mevcut ? sayi_parse($mevcut['aylik_ucret']) : tutar_zorunlu(null, 'Aylık ücret'));
 
-    $varsayilanBas = ayar_getir('varsayilan_donem_baslangic', '2026-09-01');
-    $varsayilanBit = ayar_getir('varsayilan_donem_bitis', '2027-06-30');
-    $baslangic = trim((string)($veri['donem_baslangic'] ?? ($mevcut['donem_baslangic'] ?? $varsayilanBas)));
-    $bitis = trim((string)($veri['donem_bitis'] ?? ($mevcut['donem_bitis'] ?? $varsayilanBit)));
-
-    if (!gecerli_tarih_mi($baslangic) || !gecerli_tarih_mi($bitis)) {
-        throw new InvalidArgumentException('Dönem başlangıç ve bitiş tarihleri geçerli olmalıdır (YYYY-AA-GG).', 400);
-    }
-    if ($baslangic > $bitis) {
-        throw new InvalidArgumentException('Dönem başlangıç tarihi bitiş tarihinden sonra olamaz.', 400);
-    }
-    $aylar = ay_araligi_uret($baslangic, $bitis);
-    if (empty($aylar)) {
-        throw new InvalidArgumentException('Geçerli bir dönem aralığı oluşturulamadı.', 400);
+    // Ücret değişikliğinin başlayacağı ay; belirtilmezse içinde bulunulan ay
+    $gecerliAy = trim((string)($veri['ucret_gecerli_ay'] ?? ''));
+    if ($gecerliAy === '') {
+        $gecerliAy = date('Y-m');
+    } elseif (!gecerli_ay_mi($gecerliAy)) {
+        throw new InvalidArgumentException('Yeni ücretin başlayacağı ay geçerli olmalıdır (YYYY-AA).', 400);
     }
 
     if ($mevcut) {
@@ -671,10 +694,31 @@ function ogrenci_kaydet(array $veri, ?int $id = null): int
         $isletmeId = hedef_isletme_id_coz($istenenIsletme);
     }
 
-    $telefon = trim((string)($veri['telefon'] ?? ($mevcut['telefon'] ?? '')));
-    $veliAd = trim((string)($veri['veli_ad_soyad'] ?? ($mevcut['veli_ad_soyad'] ?? '')));
-    $veliTel = trim((string)($veri['veli_telefon'] ?? ($mevcut['veli_telefon'] ?? '')));
-    $adres = trim((string)($veri['adres'] ?? ($mevcut['adres'] ?? '')));
+    $varsayilanBas = ayar_getir('varsayilan_donem_baslangic', '2026-09-01', $isletmeId);
+    $varsayilanBit = ayar_getir('varsayilan_donem_bitis', '2027-06-30', $isletmeId);
+    $baslangic = trim((string)($veri['donem_baslangic'] ?? ($mevcut['donem_baslangic'] ?? $varsayilanBas)));
+    $bitis = trim((string)($veri['donem_bitis'] ?? ($mevcut['donem_bitis'] ?? $varsayilanBit)));
+
+    if (!gecerli_tarih_mi($baslangic) || !gecerli_tarih_mi($bitis)) {
+        throw new InvalidArgumentException('Dönem başlangıç ve bitiş tarihleri geçerli olmalıdır (YYYY-AA-GG).', 400);
+    }
+    if ($baslangic > $bitis) {
+        throw new InvalidArgumentException('Dönem başlangıç tarihi bitiş tarihinden sonra olamaz.', 400);
+    }
+    // Mevcut uzun dönemli kayıtların diğer bilgileri düzenlenebilsin diye yalnızca dönem değişince bakılır
+    $donemDegisti = !$mevcut || $baslangic !== (string)$mevcut['donem_baslangic'] || $bitis !== (string)$mevcut['donem_bitis'];
+    if ($donemDegisti && ay_sayisi($baslangic, $bitis) > EN_FAZLA_DONEM_AYI) {
+        throw new InvalidArgumentException('Dönem en fazla ' . EN_FAZLA_DONEM_AYI . ' ay olabilir. Tarihleri kontrol edin.', 400);
+    }
+    $aylar = ay_araligi_uret($baslangic, $bitis);
+    if (empty($aylar)) {
+        throw new InvalidArgumentException('Geçerli bir dönem aralığı oluşturulamadı.', 400);
+    }
+
+    $telefon = metin_sinirli($veri['telefon'] ?? ($mevcut['telefon'] ?? ''), 30, 'Telefon');
+    $veliAd = metin_sinirli($veri['veli_ad_soyad'] ?? ($mevcut['veli_ad_soyad'] ?? ''), 150, 'Veli adı soyadı');
+    $veliTel = metin_sinirli($veri['veli_telefon'] ?? ($mevcut['veli_telefon'] ?? ''), 30, 'Veli telefonu');
+    $adres = metin_sinirli($veri['adres'] ?? ($mevcut['adres'] ?? ''), 255, 'Adres');
     $notlar = array_key_exists('notlar', $veri)
         ? trim((string)($veri['notlar'] ?? ''))
         : (string)($mevcut['notlar'] ?? '');
@@ -693,14 +737,15 @@ function ogrenci_kaydet(array $veri, ?int $id = null): int
         : ($mevcut && $mevcut['arac_id'] !== null ? (int)$mevcut['arac_id'] : null);
 
     $simdi = db_now();
-    $ucretDegisti = false;
 
     $pdo->beginTransaction();
     try {
         if ($mevcut) {
             $eskiUcretKurus = kurus_yap($mevcut['aylik_ucret']);
             $yeniUcretKurus = kurus_yap($aylikUcret);
-            $ucretDegisti = ($eskiUcretKurus !== $yeniUcretKurus);
+            $ucretDegisimi = $eskiUcretKurus !== $yeniUcretKurus
+                ? ['eski' => kurus_dan_tl($eskiUcretKurus), 'ay' => $gecerliAy]
+                : null;
 
             $stmt = $pdo->prepare(
                 'UPDATE ogrenciler
@@ -724,14 +769,19 @@ function ogrenci_kaydet(array $veri, ?int $id = null): int
                     ->execute([$isletmeId, $ogrenciId]);
             }
 
-            $senkron = ogrenci_aylik_borclari_senkronize_et($ogrenciId, $ucretDegisti);
+            $senkron = ogrenci_aylik_borclari_senkronize_et(
+                $ogrenciId,
+                $ucretDegisimi,
+                (int)$mevcut['aktif'] === 1 && $aktif === 0
+            );
             $pdo->commit();
 
             denetim_yaz(
                 'ogrenci_guncelle',
                 'ogrenciler',
                 $ogrenciId,
-                ['ad_soyad' => $adSoyad, 'aylik_ucret' => $aylikUcret, 'senkron' => $senkron],
+                ['ad_soyad' => $adSoyad, 'aylik_ucret' => $aylikUcret, 'senkron' => $senkron]
+                    + ($ucretDegisimi !== null ? ['ucret_gecerli_ay' => $gecerliAy] : []),
                 $isletmeId
             );
             return $ogrenciId;
@@ -754,7 +804,7 @@ function ogrenci_kaydet(array $veri, ?int $id = null): int
         ]);
         $ogrenciId = (int)$pdo->lastInsertId();
 
-        $senkron = ogrenci_aylik_borclari_senkronize_et($ogrenciId, false);
+        $senkron = ogrenci_aylik_borclari_senkronize_et($ogrenciId);
         $pdo->commit();
 
         denetim_yaz(
@@ -773,7 +823,7 @@ function ogrenci_kaydet(array $veri, ?int $id = null): int
     }
 }
 
-function ogrenci_durum_degistir(int $id, bool $aktif, bool $odemesizAylariPasifYap = false): array
+function ogrenci_durum_degistir(int $id, bool $aktif, ?array &$senkron = null): array
 {
     $pdo = db();
     $stmt = $pdo->prepare('SELECT id, isletme_id, ad_soyad, aktif FROM ogrenciler WHERE id = ? LIMIT 1');
@@ -796,13 +846,7 @@ function ogrenci_durum_degistir(int $id, bool $aktif, bool $odemesizAylariPasifY
         $pdo->prepare('UPDATE ogrenciler SET aktif = ?, guncelleme_tarihi = ? WHERE id = ?')
             ->execute([$yeniAktif, $simdi, $id]);
 
-        if (!$aktif && $odemesizAylariPasifYap) {
-            $pdo->prepare(
-                'UPDATE ogrenci_aylik_borclar
-                 SET durum = \'pasif\', guncelleme_tarihi = ?
-                 WHERE ogrenci_id = ? AND odenen <= 0 AND durum = \'bekliyor\''
-            )->execute([$simdi, $id]);
-        }
+        $senkron = ogrenci_aylik_borclari_senkronize_et($id, null, (int)$row['aktif'] === 1 && !$aktif);
 
         $pdo->commit();
     } catch (Throwable $e) {
@@ -816,11 +860,30 @@ function ogrenci_durum_degistir(int $id, bool $aktif, bool $odemesizAylariPasifY
         'ogrenci_durum',
         'ogrenciler',
         $id,
-        ['ad_soyad' => $row['ad_soyad'], 'aktif' => $yeniAktif],
+        ['ad_soyad' => $row['ad_soyad'], 'aktif' => $yeniAktif, 'senkron' => $senkron],
         (int)$row['isletme_id']
     );
 
     return ogrenci_getir($id) ?? [];
+}
+
+/** Kapanan/açılan ayları kullanıcıya anlatan kısa metin; değişiklik yoksa boş döner. */
+function ogrenci_senkron_metni(?array $senkron): string
+{
+    $adlar = static fn(array $aylar): string => implode(', ', array_map('ay_adi_tr', $aylar));
+    $kapanan = $senkron['kapatilan_aylar'] ?? [];
+    $acilan = $senkron['acilan_aylar'] ?? [];
+    $metin = '';
+    if ($kapanan) {
+        $metin .= ' Borçtan çıkarılan aylar: ' . $adlar($kapanan) . '.';
+    }
+    if ($acilan) {
+        $metin .= ' Yeniden borçlandırılan aylar: ' . $adlar($acilan) . '.';
+        if (min($acilan) < date('Y-m')) {
+            $metin .= ' Öğrencinin gelmediği geçmiş aylar varsa Tahsilat ekranından pasif yapın.';
+        }
+    }
+    return $metin;
 }
 
 function ogrenci_sil(int $id): void

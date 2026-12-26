@@ -47,8 +47,8 @@ $form = [
     'ad_soyad' => $ogrenci ? (string)$ogrenci['ad_soyad'] : '',
     'telefon' => $ogrenci ? (string)$ogrenci['telefon'] : '',
     'aylik_ucret' => $ogrenci
-        ? number_format((float)$ogrenci['aylik_ucret'], 2, '.', '')
-        : ($varsayilanUcret !== '' ? number_format(sayi_parse($varsayilanUcret), 2, '.', '') : ''),
+        ? number_format((float)$ogrenci['aylik_ucret'], 2, ',', '')
+        : (sayi_parse($varsayilanUcret) > 0 ? number_format(sayi_parse($varsayilanUcret), 2, ',', '') : ''),
     'donem_baslangic' => $ogrenci ? (string)$ogrenci['donem_baslangic'] : $varsayilanBas,
     'donem_bitis' => $ogrenci ? (string)$ogrenci['donem_bitis'] : $varsayilanBit,
     'veli_ad_soyad' => $ogrenci ? (string)$ogrenci['veli_ad_soyad'] : '',
@@ -132,7 +132,7 @@ require __DIR__ . '/includes/layout_ust.php';
                 <div class="grid-3">
                     <div class="form-group">
                         <label class="form-label" for="aylik_ucret">Aylık Ücret (<?= e($paraBirimi) ?>) <span class="req">*</span></label>
-                        <input id="aylik_ucret" name="aylik_ucret" type="number" step="0.01" min="0" inputmode="decimal"
+                        <input id="aylik_ucret" name="aylik_ucret" type="text" inputmode="decimal"
                                class="form-control tabular" required placeholder="2500"
                                value="<?= e($form['aylik_ucret']) ?>">
                     </div>
@@ -147,6 +147,14 @@ require __DIR__ . '/includes/layout_ust.php';
                                value="<?= e($form['donem_bitis']) ?>">
                     </div>
                 </div>
+
+                <?php if ($duzenlemeModu): ?>
+                    <div id="ucretAyKutu" class="form-group" style="display:none;">
+                        <label class="form-label" for="ucret_gecerli_ay">Yeni Ücret Hangi Aydan Başlasın?</label>
+                        <select id="ucret_gecerli_ay" class="form-control" data-bu-ay="<?= e(date('Y-m')) ?>"></select>
+                        <div class="form-hint">Önceki aylar, tutarı elle girilmiş aylar ve ödeme alınmış aylar değişmez.</div>
+                    </div>
+                <?php endif; ?>
 
                 <?php if (!empty($donemSablonlari)): ?>
                     <div class="form-group">
@@ -294,6 +302,40 @@ if (!$duzenlemeModu || $ogrenci):
     var basEl = document.getElementById('donem_baslangic');
     var bitEl = document.getElementById('donem_bitis');
     var ucretEl = document.getElementById('aylik_ucret');
+    var ucretAyKutu = document.getElementById('ucretAyKutu');
+    var ucretAyEl = document.getElementById('ucret_gecerli_ay');
+    var ilkUcret = ServisApp.tutarCoz(ucretEl.value);
+
+    function ucretDegistiMi() {
+        var u = ServisApp.tutarCoz(ucretEl.value);
+        return !!ucretAyEl && u !== null && u !== ilkUcret;
+    }
+
+    // Ücret değiştiyse yeni ücretin hangi aydan başlayacağını sor (varsayılan: bu ay)
+    function guncelleUcretAy() {
+        if (!ucretAyEl) return;
+        ucretAyKutu.style.display = ucretDegistiMi() ? '' : 'none';
+        var n = aySayisiHesapla(basEl.value, bitEl.value);
+        if (n <= 0) return;
+        var y = parseInt(basEl.value.slice(0, 4), 10), m = parseInt(basEl.value.slice(5, 7), 10);
+        var anahtar = y + '-' + m + '-' + n;
+        if (ucretAyEl.getAttribute('data-aralik') === anahtar) return;
+        var secili = ucretAyEl.value || ucretAyEl.getAttribute('data-bu-ay');
+        var aylar = [];
+        for (var i = 0; i < n; i++) {
+            var t = new Date(y, m - 1 + i, 1);
+            aylar.push({
+                val: t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'),
+                ad: t.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })
+            });
+        }
+        ucretAyEl.innerHTML = aylar.map(function (a) {
+            return '<option value="' + a.val + '">' + a.ad + '</option>';
+        }).join('');
+        var ilk = aylar[0].val, son = aylar[n - 1].val;
+        ucretAyEl.value = secili < ilk ? ilk : (secili > son ? son : secili);
+        ucretAyEl.setAttribute('data-aralik', anahtar);
+    }
     var bannerText = document.getElementById('canliHesapText');
     var kaydetBtn = document.getElementById('kaydetBtn');
 
@@ -309,8 +351,9 @@ if (!$duzenlemeModu || $ogrenci):
     }
 
     function guncelleHesap() {
+        guncelleUcretAy();
         var aySayisi = aySayisiHesapla(basEl.value, bitEl.value);
-        var ucret = ServisApp.sayiyaCevir(ucretEl.value);
+        var ucret = ServisApp.tutarCoz(ucretEl.value);
         if (aySayisi === -1) {
             bannerText.innerHTML = '<strong style="color:var(--danger);">Bitiş tarihi başlangıç tarihinden önce olamaz!</strong>';
             return;
@@ -319,12 +362,24 @@ if (!$duzenlemeModu || $ogrenci):
             bannerText.textContent = 'Geçerli bir başlangıç ve bitiş tarihi seçin.';
             return;
         }
-        var toplam = aySayisi * Math.max(0, ucret);
+        if (ucret === null) {
+            bannerText.innerHTML = '<strong>' + aySayisi + ' ay</strong> borçlandırılacak. '
+                + (ucretEl.value.trim() === ''
+                    ? 'Aylık ücreti girin.'
+                    : '<strong style="color:var(--danger);">Aylık ücret anlaşılamadı. Örnek: 2500 veya 2.500,50</strong>');
+            return;
+        }
+        if (ucretDegistiMi()) {
+            bannerText.innerHTML = 'Yeni ücret <strong>' + ServisApp.para(ucret, paraBirimi) + '</strong>, <strong>'
+                + ServisApp.esc(ucretAyEl.options[ucretAyEl.selectedIndex].text) + '</strong> ayından itibaren uygulanacak.';
+            return;
+        }
+        var toplam = aySayisi * ucret;
         bannerText.innerHTML = 'Bu tarih aralığında <strong>' + aySayisi + ' ay</strong> otomatik borçlandırılacak '
             + '(Toplam: <strong>' + ServisApp.para(toplam, paraBirimi) + '</strong>)';
     }
 
-    [basEl, bitEl, ucretEl].forEach(function (el) {
+    [basEl, bitEl, ucretEl].concat(ucretAyEl ? [ucretAyEl] : []).forEach(function (el) {
         el.addEventListener('input', guncelleHesap);
         el.addEventListener('change', guncelleHesap);
     });
@@ -352,12 +407,20 @@ if (!$duzenlemeModu || $ogrenci):
             ServisApp.toast('Lütfen geçerli bir dönem tarih aralığı seçin.', 'warning');
             return;
         }
+        var ucret = ServisApp.tutarCoz(ucretEl.value);
+        if (ucret === null) {
+            ServisApp.toast(ucretEl.value.trim() === ''
+                ? 'Aylık ücret zorunludur. Ücretsiz öğrenci için 0 yazın.'
+                : 'Aylık ücret anlaşılamadı. Örnek: 2500 veya 2.500,50', 'warning');
+            ucretEl.focus();
+            return;
+        }
         var payload = {
             islem: 'kaydet',
             id: parseInt(form.id.value || '0', 10) || 0,
             ad_soyad: ad,
             telefon: form.telefon.value.trim(),
-            aylik_ucret: form.aylik_ucret.value.trim() || '0',
+            aylik_ucret: ucret,
             donem_baslangic: basEl.value,
             donem_bitis: bitEl.value,
             veli_ad_soyad: form.veli_ad_soyad.value.trim(),
@@ -370,6 +433,9 @@ if (!$duzenlemeModu || $ogrenci):
         };
         if (form.isletme_id) {
             payload.isletme_id = form.isletme_id.value;
+        }
+        if (ucretDegistiMi()) {
+            payload.ucret_gecerli_ay = ucretAyEl.value;
         }
         if (duzenlemeModu && form.aktif) {
             payload.aktif = form.aktif.checked ? 1 : 0;

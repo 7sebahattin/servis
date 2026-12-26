@@ -32,6 +32,26 @@ function sifre_guclu_mu(string $sifre): ?string
     return null;
 }
 
+/** Oturumu, açıldığı andaki şifreye bağlayan iz (hash'in kendisi oturuma yazılmaz). */
+function sifre_izi(string $sifreHash): string
+{
+    return hash('sha256', $sifreHash);
+}
+
+/**
+ * Oturumdaki kullanıcı kendi şifresini değiştirdiyse bu oturumu açık tutar;
+ * aynı hesabın diğer oturumları kapanır.
+ */
+function oturum_sifre_izi_yaz(int $kullaniciId): void
+{
+    if ((int)($_SESSION['kullanici_id'] ?? 0) !== $kullaniciId) {
+        return;
+    }
+    $stmt = db()->prepare('SELECT sifre_hash FROM kullanicilar WHERE id = ? LIMIT 1');
+    $stmt->execute([$kullaniciId]);
+    $_SESSION['sifre_izi'] = sifre_izi((string)$stmt->fetchColumn());
+}
+
 function aktif_kullanici(bool $yenile = false): ?array
 {
     static $yuklendi = false;
@@ -52,7 +72,7 @@ function aktif_kullanici(bool $yenile = false): ?array
     }
 
     $stmt = db()->prepare(
-        'SELECT k.id, k.isletme_id, k.rol_id, k.kullanici_adi, k.ad_soyad, k.telefon,
+        'SELECT k.id, k.isletme_id, k.rol_id, k.kullanici_adi, k.sifre_hash, k.ad_soyad, k.telefon,
                 k.aktif, k.son_giris_tarihi, k.son_giris_ip,
                 r.kod AS rol_kod, r.ad AS rol_ad, r.tum_isletmeler, r.yetkiler_json, r.aktif AS rol_aktif,
                 i.ad AS isletme_adi, i.para_birimi, i.aktif AS isletme_aktif
@@ -72,6 +92,17 @@ function aktif_kullanici(bool $yenile = false): ?array
         $cacheVeri = null;
         return null;
     }
+
+    // Şifre oturum açıldıktan sonra değiştiyse bu oturum artık geçersizdir
+    $oturumIzi = $_SESSION['sifre_izi'] ?? null;
+    if (!is_string($oturumIzi) || !hash_equals(sifre_izi((string)$satir['sifre_hash']), $oturumIzi)) {
+        unset($_SESSION['kullanici_id'], $_SESSION['sifre_izi'], $_SESSION['secili_isletme_id']);
+        $yuklendi = true;
+        $cacheId = null;
+        $cacheVeri = null;
+        return null;
+    }
+    unset($satir['sifre_hash']);
 
     // Normal kullanıcı bağlı olduğu işletme pasife alınmışsa girişe devam edemesin
     if ((int)$satir['tum_isletmeler'] !== 1 && ($satir['isletme_id'] === null || (int)($satir['isletme_aktif'] ?? 0) !== 1)) {
@@ -303,7 +334,7 @@ function giris_deneme_dosyasi(string $kullaniciAdi): string
         }
     }
 
-    $anahtar = hash('sha256', istemci_ip() . '|' . strtolower(trim($kullaniciAdi)));
+    $anahtar = hash('sha256', istemci_ip() . '|' . kullanici_adi_duzelt($kullaniciAdi));
     return $dizin . '/' . $anahtar . '.json';
 }
 
@@ -368,6 +399,7 @@ function kullanici_oturum_ac(int $kullaniciId): void
         @session_regenerate_id(true);
     }
     $_SESSION['kullanici_id'] = $kullaniciId;
+    oturum_sifre_izi_yaz($kullaniciId);
     $_SESSION['giris_zamani'] = time();
     unset($_SESSION['secili_isletme_id']);
     // Yeni CSRF token üret
@@ -377,7 +409,8 @@ function kullanici_oturum_ac(int $kullaniciId): void
 
 function giris_yap(string $kullaniciAdi, string $sifre): array
 {
-    $kullaniciAdi = trim($kullaniciAdi);
+    $hamKullaniciAdi = trim($kullaniciAdi);
+    $kullaniciAdi = kullanici_adi_duzelt($kullaniciAdi);
     if ($kullaniciAdi === '' || $sifre === '') {
         return ['ok' => false, 'mesaj' => 'Kullanıcı adı ve şifre zorunludur.', 'kullanici' => null];
     }
@@ -397,10 +430,12 @@ function giris_yap(string $kullaniciAdi, string $sifre): array
          FROM kullanicilar k
          INNER JOIN roller r ON r.id = k.rol_id
          LEFT JOIN isletmeler i ON i.id = k.isletme_id
-         WHERE LOWER(k.kullanici_adi) = LOWER(?)
+         WHERE k.kullanici_adi IN (?, ?) OR LOWER(k.kullanici_adi) = LOWER(?)
+         ORDER BY CASE WHEN k.kullanici_adi = ? THEN 0 ELSE 1 END, k.id
          LIMIT 1'
     );
-    $stmt->execute([$kullaniciAdi]);
+    // Eski kurulumlarda büyük harfle kaydedilmiş ad da yazıldığı gibi bulunsun
+    $stmt->execute([$kullaniciAdi, $hamKullaniciAdi, $hamKullaniciAdi, $hamKullaniciAdi]);
     $row = $stmt->fetch();
 
     if (!$row || !password_verify($sifre, (string)$row['sifre_hash'])) {
@@ -499,6 +534,7 @@ function sifre_degistir(int $kullaniciId, string $mevcutSifre, string $yeniSifre
     $hash = password_hash($yeniSifre, PASSWORD_DEFAULT);
     db()->prepare('UPDATE kullanicilar SET sifre_hash = ?, guncelleme_tarihi = ? WHERE id = ?')
         ->execute([$hash, db_now(), $kullaniciId]);
+    oturum_sifre_izi_yaz($kullaniciId);
 
     denetim_yaz(
         'sifre_degistir',
@@ -577,7 +613,7 @@ function uye_kayit_yap(array $veri): array
 
     $isletmeAdi = trim((string)($veri['isletme_adi'] ?? ''));
     $adSoyad = trim((string)($veri['ad_soyad'] ?? ''));
-    $kullaniciAdi = strtolower(trim((string)($veri['kullanici_adi'] ?? '')));
+    $kullaniciAdi = kullanici_adi_duzelt((string)($veri['kullanici_adi'] ?? ''));
     $telefon = telefon_temizle((string)($veri['telefon'] ?? ''));
     $sifre = (string)($veri['sifre'] ?? '');
     $sifreTekrar = (string)($veri['sifre_tekrar'] ?? '');
@@ -633,9 +669,9 @@ function uye_kayit_yap(array $veri): array
     ];
     $asciiAd = strtr($isletmeAdi, $trMap);
     $temizOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $asciiAd) ?? '');
-    $dekontOnek = substr($temizOnek !== '' ? $temizOnek : ayar_getir('dekont_onek', 'SRV', 0), 0, 3);
+    $dekontOnek = substr($temizOnek, 0, 3);
     if (strlen($dekontOnek) < 2) {
-        $dekontOnek = 'SRV';
+        $dekontOnek = makbuz_onek_duzelt(ayar_getir('dekont_onek', 'SRV', 0));
     }
     $paraBirimi = ayar_getir('para_birimi', '₺', 0);
     if ($paraBirimi === '') {

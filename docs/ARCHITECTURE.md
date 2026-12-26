@@ -26,7 +26,12 @@ Bu belge tüm ekip üyeleri (Backend, Mobil Arayüz, Super Admin Paneli, QA) ara
 - `olusturma_tarihi` DATETIME NOT NULL
 - `guncelleme_tarihi` DATETIME NOT NULL
 
+### `makbuz_sayaclari` (göç 003)
+- `seri` VARCHAR(40) PK (örn. `SRV-202612`)
+- `son_no` INT UNSIGNED NOT NULL — makbuz sırası bu satırdan atomik alınır
+
 ### `roller`
+Tüm işletmelerde ortaktır; yalnızca Süper Yönetici değiştirebilir.
 - `id` INT PK AUTO_INCREMENT
 - `kod` VARCHAR(50) UNIQUE NOT NULL
 - `ad` VARCHAR(100) NOT NULL
@@ -108,6 +113,8 @@ Bu belge tüm ekip üyeleri (Backend, Mobil Arayüz, Super Admin Paneli, QA) ara
 - `odenen` DECIMAL(10,2) NOT NULL DEFAULT 0
 - `durum` VARCHAR(20) NOT NULL DEFAULT 'bekliyor' (`bekliyor`, `kismi`, `odendi`, `pasif`)
 - `aciklama` VARCHAR(255) DEFAULT ''
+- `oto_pasif` TINYINT(1) DEFAULT 0 (göç 004) — ayı sistem kapattı; öğrenci aktif olunca açılır
+- `ozel_tutar` TINYINT(1) DEFAULT 0 (göç 004) — tutar elle girildi; ücret değişikliğinden etkilenmez
 - `olusturma_tarihi` DATETIME NOT NULL
 - `guncelleme_tarihi` DATETIME NOT NULL
 - UNIQUE (`ogrenci_id`, `donem_ay`)
@@ -128,6 +135,7 @@ Bu belge tüm ekip üyeleri (Backend, Mobil Arayüz, Super Admin Paneli, QA) ara
 - `iptal_eden_id` INT NULL
 - `olusturan_kullanici_id` INT NULL
 - `olusturma_tarihi` DATETIME NOT NULL
+- `istek_anahtari` VARCHAR(64) NULL (göç 005) — `ogrenci_id` ile birlikte UNIQUE; aynı istek tekrar gelirse ilk makbuz döner
 
 ### `tahsilat_kalemleri`
 - `id` INT PK AUTO_INCREMENT
@@ -208,7 +216,7 @@ Bu belge tüm ekip üyeleri (Backend, Mobil Arayüz, Super Admin Paneli, QA) ara
 - `api/tahsilat.php`:
   - `GET ?islem=makbuz&id=...`
   - `GET ?islem=son&limit=15`
-  - `POST islem=kaydet`
+  - `POST islem=kaydet` (`istek_anahtari` isteğe bağlı; son 10 dakikada aynı tutar varsa 428 döner, `tekrar_onay=1` ile kaydedilir)
   - `POST islem=iptal`
   - `POST islem=borc_duzenle` (indirim, tutar, pasif/aktif)
 - `api/raporlar.php`:

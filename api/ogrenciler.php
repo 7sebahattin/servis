@@ -7,7 +7,7 @@ declare(strict_types=1);
  * GET  ?islem=detay&id=...
  * POST islem=kaydet         (yeni / güncelle, CSRF zorunlu)
  * POST islem=sil            (id, CSRF zorunlu)
- * POST islem=durum_degistir (id, aktif, pasif_aylar_da_pasif?, CSRF zorunlu)
+ * POST islem=durum_degistir (id, aktif, CSRF zorunlu)
  */
 
 define('SERVIS_API', true);
@@ -62,6 +62,8 @@ try {
             if (!$detay) {
                 json_yanit(false, 'Öğrenci bulunamadı veya erişim yetkiniz yok.', [], 404);
             }
+            $detay['isletme'] = isletme_bilgisi((int)$detay['isletme_id']);
+            $detay['hatirlatma_mesaj'] = ogrenci_whatsapp_mesajlari($detay, $detay['isletme'])['hatirlatma'];
             json_yanit(true, 'Öğrenci detayı getirildi.', $detay);
 
         case 'kaydet':
@@ -79,11 +81,11 @@ try {
 
             $json = istek_json();
             $kaynak = !empty($json) ? $json : $_POST;
-            $kayitId = ogrenci_kaydet($kaynak, $id > 0 ? $id : null);
+            $kayitId = ogrenci_kaydet($kaynak, $id > 0 ? $id : null, $senkron);
             $detay = ogrenci_getir($kayitId) ?? ['id' => $kayitId];
 
             $mesaj = $id > 0
-                ? 'Öğrenci bilgileri güncellendi ve aylık borçlar senkronize edildi.'
+                ? 'Öğrenci bilgileri güncellendi.' . ogrenci_senkron_metni($senkron)
                 : 'Öğrenci kaydedildi ve aylık borç planı oluşturuldu.';
             json_yanit(true, $mesaj, $detay);
 
@@ -100,12 +102,11 @@ try {
             }
             $aktifHam = istek_param('aktif', 0);
             $aktif = in_array(strtolower((string)$aktifHam), ['1', 'true', 'aktif', 'yes', 'on'], true);
-            $pasifAylar = in_array(strtolower((string)istek_param('pasif_aylar_da_pasif', '0')), ['1', 'true', 'yes'], true);
 
-            $guncel = ogrenci_durum_degistir($id, $aktif, $pasifAylar);
+            $guncel = ogrenci_durum_degistir($id, $aktif, $senkron);
             json_yanit(
                 true,
-                $aktif ? 'Öğrenci aktif duruma getirildi.' : 'Öğrenci pasif duruma alındı.',
+                ($aktif ? 'Öğrenci aktif duruma getirildi.' : 'Öğrenci pasif duruma alındı.') . ogrenci_senkron_metni($senkron),
                 $guncel
             );
 
@@ -126,6 +127,8 @@ try {
         default:
             json_yanit(false, 'Geçersiz işlem parametresi.', [], 400);
     }
+} catch (PDOException $e) {
+    vt_hatasi_yanitla($e, 'api/ogrenciler');
 } catch (InvalidArgumentException | RuntimeException $e) {
     json_yanit(false, $e->getMessage(), [], hata_kodu_ayikla($e, 400));
 } catch (Throwable $e) {

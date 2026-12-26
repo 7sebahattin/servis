@@ -239,7 +239,7 @@ $flashlar = flash_al();
     <div class="login-footer">servis.scai.tr · Güvenli Oturum</div>
 </main>
 <?php require __DIR__ . '/includes/pwa_modal.php'; ?>
-<script src="assets/js/app.js?v=2"></script>
+<script src="assets/js/app.js?v=3"></script>
 <script>
 (function () {
     var btn = document.getElementById('pwToggle');

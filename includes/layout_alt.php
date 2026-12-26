@@ -99,7 +99,7 @@ $altTanimYetkisi = yetki_var_mi('tanim_yonet', $kullanici)
 
 <div id="toastContainer" class="toast-wrap" aria-live="polite"></div>
 
-<script src="assets/js/app.js?v=2"></script>
+<script src="assets/js/app.js?v=3"></script>
 <script src="assets/js/whatsapp_paylas.js?v=2"></script>
 <?= $ekScript ?>
 <script>

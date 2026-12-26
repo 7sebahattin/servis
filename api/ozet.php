@@ -26,6 +26,8 @@ try {
 
     $ozet = ozet_verileri($isletmeId, $ayParam);
     json_yanit(true, 'Özet verileri getirildi.', $ozet);
+} catch (PDOException $e) {
+    vt_hatasi_yanitla($e, 'api/ozet');
 } catch (InvalidArgumentException | RuntimeException $e) {
     json_yanit(false, $e->getMessage(), [], hata_kodu_ayikla($e, 400));
 } catch (Throwable $e) {

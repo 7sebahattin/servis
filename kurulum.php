@@ -27,7 +27,7 @@ if ($kilitli) {
 
     $form['isletme_adi'] = trim((string)($_POST['isletme_adi'] ?? ''));
     $form['ad_soyad'] = trim((string)($_POST['ad_soyad'] ?? ''));
-    $form['kullanici_adi'] = trim((string)($_POST['kullanici_adi'] ?? ''));
+    $form['kullanici_adi'] = kullanici_adi_duzelt((string)($_POST['kullanici_adi'] ?? ''));
     $form['telefon'] = trim((string)($_POST['telefon'] ?? ''));
     $sifre = (string)($_POST['sifre'] ?? '');
     $sifreTekrar = (string)($_POST['sifre_tekrar'] ?? '');

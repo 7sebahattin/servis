@@ -18,7 +18,7 @@ $yetkiKullanici = yetki_var_mi('kullanici_yonet', $aktifKullanici);
 $yetkiIsletme = yetki_var_mi('isletme_yonet', $aktifKullanici);
 $yetkiDenetim = yetki_var_mi('denetim_gor', $aktifKullanici);
 $yetkiRolGor = $superAdmin || $yetkiKullanici;
-$yetkiRolYonet = $superAdmin || ($yetkiTanim && $yetkiKullanici);
+$yetkiRolYonet = $superAdmin;
 $erisimVar = $superAdmin || $yetkiTanim || $yetkiKullanici || $yetkiIsletme || $yetkiDenetim;
 
 $sayfaBaslik = 'Tanımlamalar & Yönetim';
@@ -826,7 +826,9 @@ require __DIR__ . '/includes/layout_ust.php';
     <section class="tab-panel <?= $aktifSekme === 'roller' ? 'active' : '' ?>" id="panel-roller" data-panel="roller">
         <div class="alert alert-info">
             <span>🛡️</span>
-            <div>Tüm roller ve granüler yetkiler veritabanından yönetilir. Yeni rol tanımlayıp dilediğiniz modül izinlerini tek tek açıp kapatabilirsiniz.</div>
+            <div><?= $yetkiRolYonet
+                ? 'Tüm roller ve granüler yetkiler veritabanından yönetilir. Yeni rol tanımlayıp dilediğiniz modül izinlerini tek tek açıp kapatabilirsiniz.'
+                : 'Roller tüm işletmelerde ortaktır ve yalnızca Süper Yönetici tarafından değiştirilir. Kullanıcılarınıza uygun rolü Kullanıcılar sekmesinden atayabilirsiniz.' ?></div>
         </div>
         <div class="row-between mb-2" style="flex-wrap:wrap;">
             <span class="text-sm text-muted fw-bold" id="rolOzetSayi">0 rol tanımlı</span>
@@ -868,13 +870,15 @@ require __DIR__ . '/includes/layout_ust.php';
                 </div>
                 <div class="card-body">
                     <div class="grid-2">
+                        <?php if ($superAdmin): ?>
                         <div class="form-group">
                             <label class="form-label" for="ayar_uygulama_adi">Uygulama Adı</label>
                             <input type="text" class="form-control" id="ayar_uygulama_adi" name="uygulama_adi" placeholder="Servis Takip">
                         </div>
+                        <?php endif; ?>
                         <div class="form-group">
-                            <label class="form-label" for="ayar_dekont_onek">Varsayılan Makbuz Öneki</label>
-                            <input type="text" class="form-control" id="ayar_dekont_onek" name="dekont_onek" maxlength="16" placeholder="SRV" style="text-transform:uppercase;">
+                            <label class="form-label" for="ayar_dekont_onek"><?= $superAdmin ? 'Yeni İşletmeler İçin Makbuz Öneki' : 'Makbuz Öneki' ?></label>
+                            <input type="text" class="form-control" id="ayar_dekont_onek" name="dekont_onek" maxlength="8" placeholder="SRV" style="text-transform:uppercase;">
                             <div class="form-hint">Örn: SRV → SRV-202609-0001</div>
                         </div>
                         <div class="form-group">
@@ -887,10 +891,10 @@ require __DIR__ . '/includes/layout_ust.php';
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="ayar_aylik_ucret">Varsayılan Aylık Ücret</label>
-                            <input type="number" step="0.01" min="0" class="form-control tabular" id="ayar_aylik_ucret" name="varsayilan_aylik_ucret" placeholder="0.00">
+                            <input type="text" inputmode="decimal" class="form-control tabular" id="ayar_aylik_ucret" name="varsayilan_aylik_ucret" placeholder="0,00">
                         </div>
                         <div class="form-group">
-                            <label class="form-label" for="ayar_para_birimi">Para Birimi Simgesi</label>
+                            <label class="form-label" for="ayar_para_birimi"><?= $superAdmin ? 'Yeni İşletmeler İçin Para Birimi' : 'Para Birimi Simgesi' ?></label>
                             <input type="text" class="form-control" id="ayar_para_birimi" name="para_birimi" maxlength="10" placeholder="₺">
                         </div>
                     </div>
@@ -955,7 +959,7 @@ require __DIR__ . '/includes/layout_ust.php';
                         <button type="button" class="tpl-chip alt" data-var="{odeme_yontemi}">{odeme_yontemi}</button>
                         <button type="button" class="tpl-chip alt" data-var="{isletme_ad}">{isletme_ad}</button>
                     </div>
-                    <div class="form-hint mb-2">Not: Sarı çipler kısaltılmış etiketler, gri çipler servis dekont/rapor motorunda birebir eşleşen tam etiketlerdir.</div>
+                    <div class="form-hint mb-2">Tüm alanlar üç şablonda da çalışır. Borç ve rapor mesajlarında {tutar} kalan borcu, {aylar} ödenmemiş ayları, makbuz alanları son ödemeyi yazar. Bilgi yoksa “-” görünür.</div>
 
                     <div class="form-group">
                         <label class="form-label" for="ayar_wa_dekont">Tahsilat Dekont Mesaj Şablonu</label>
@@ -982,6 +986,12 @@ require __DIR__ . '/includes/layout_ust.php';
     <!-- ================= SEKME 6: DENETİM KAYITLARI (LOG) ================= -->
     <?php if ($yetkiDenetim): ?>
     <section class="tab-panel <?= $aktifSekme === 'denetim' ? 'active' : '' ?>" id="panel-denetim" data-panel="denetim">
+        <?php if ($superAdmin): ?>
+            <div class="row-between mb-2" style="flex-wrap:wrap;">
+                <span class="text-sm text-muted">Bozuk bakiye, şüpheli ücret ve benzeri kayıtları listeler; hiçbir şeyi değiştirmez.</span>
+                <a class="btn btn-ghost" href="veri_kontrol.php">Veri Kontrolü</a>
+            </div>
+        <?php endif; ?>
         <div class="card mb-2">
             <div class="card-body">
                 <div class="grid-2 mb-2">
@@ -1293,7 +1303,7 @@ require __DIR__ . '/includes/layout_ust.php';
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="isl_dekont_onek">Makbuz Öneki</label>
-                    <input type="text" class="form-control" id="isl_dekont_onek" name="dekont_onek" maxlength="16" placeholder="SRV" style="text-transform:uppercase;">
+                    <input type="text" class="form-control" id="isl_dekont_onek" name="dekont_onek" maxlength="8" placeholder="SRV" style="text-transform:uppercase;">
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="isl_para_birimi">Para Birimi</label>
@@ -1848,7 +1858,7 @@ require __DIR__ . '/includes/layout_ust.php';
             html = `<div class="grid-2">
                 <div class="form-group">
                     <label class="form-label" for="td_ucret">Önerilen Aylık Ücret</label>
-                    <input type="number" step="0.01" min="0" class="form-control tabular" id="td_ucret" name="ucret" placeholder="Opsiyonel" value="${esc(d.ucret ?? '')}">
+                    <input type="text" inputmode="decimal" class="form-control tabular" id="td_ucret" name="ucret" placeholder="Opsiyonel" value="${esc(d.ucret === undefined || d.ucret === '' ? '' : ServisApp.tutarYaz(d.ucret))}">
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="td_aciklama">Açıklama / Duraklar</label>
@@ -2447,8 +2457,8 @@ require __DIR__ . '/includes/layout_ust.php';
         $('isl_banka').value = i ? (i.banka_adi || '') : '';
         $('isl_iban').value = i ? (i.iban || '') : '';
         $('isl_dekont_baslik').value = i ? (i.dekont_baslik || '') : '';
-        $('isl_dekont_onek').value = i ? (i.dekont_onek || 'SRV') : 'SRV';
-        $('isl_para_birimi').value = i ? (i.para_birimi || '₺') : '₺';
+        $('isl_dekont_onek').value = i ? (i.dekont_onek || 'SRV') : (state.data?.ayarlar?.dekont_onek || 'SRV');
+        $('isl_para_birimi').value = i ? (i.para_birimi || '₺') : (state.data?.ayarlar?.para_birimi || '₺');
         $('isl_dekont_alt_not').value = i ? (i.dekont_alt_not || '') : 'Ödemeniz için teşekkür ederiz.';
         if ($('isl_aktif')) $('isl_aktif').checked = i ? Number(i.aktif) === 1 : true;
         openModal('modalIsletme');
@@ -2461,11 +2471,11 @@ require __DIR__ . '/includes/layout_ust.php';
     function ayarlariFormaYukle() {
         const a = state.data?.ayarlar;
         if (!a || !$('formAyarlar')) return;
-        $('ayar_uygulama_adi').value = a.uygulama_adi || '';
+        if ($('ayar_uygulama_adi')) $('ayar_uygulama_adi').value = a.uygulama_adi || '';
         $('ayar_dekont_onek').value = a.dekont_onek || 'SRV';
         $('ayar_donem_bas').value = a.varsayilan_donem_baslangic || '';
         $('ayar_donem_bit').value = a.varsayilan_donem_bitis || '';
-        $('ayar_aylik_ucret').value = a.varsayilan_aylik_ucret || '0';
+        $('ayar_aylik_ucret').value = ServisApp.tutarYaz(a.varsayilan_aylik_ucret || 0);
         $('ayar_para_birimi').value = a.para_birimi || a.varsayilan_para_birimi || '₺';
         $('ayar_wa_dekont').value = a.whatsapp_dekont_sablon || '';
         $('ayar_wa_borc').value = a.whatsapp_borc_sablon || a.whatsapp_hatirlatma_sablon || '';
@@ -2847,7 +2857,6 @@ require __DIR__ . '/includes/layout_ust.php';
             btn.disabled = true;
             try {
                 const ayarlar = {
-                    uygulama_adi: $('ayar_uygulama_adi').value.trim(),
                     dekont_onek: $('ayar_dekont_onek').value.trim().toUpperCase(),
                     varsayilan_donem_baslangic: $('ayar_donem_bas').value,
                     varsayilan_donem_bitis: $('ayar_donem_bit').value,
@@ -2857,6 +2866,7 @@ require __DIR__ . '/includes/layout_ust.php';
                     whatsapp_borc_sablon: $('ayar_wa_borc').value,
                     whatsapp_rapor_sablon: $('ayar_wa_rapor').value,
                 };
+                if ($('ayar_uygulama_adi')) ayarlar.uygulama_adi = $('ayar_uygulama_adi').value.trim();
                 if ($('ayar_kayit_acik')) {
                     ayarlar.kayit_acik = $('ayar_kayit_acik').value;
                     ayarlar.kayit_onay_gerekli = $('ayar_kayit_onay').value;
