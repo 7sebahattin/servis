@@ -624,8 +624,8 @@ function uye_kayit_yap(array $veri): array
     if ($adSoyad === '' || mb_strlen($adSoyad, 'UTF-8') < 2) {
         return ['ok' => false, 'mesaj' => 'Ad Soyad en az 2 karakter olmalıdır.', 'onay_bekliyor' => false];
     }
-    if (!preg_match('/^[a-z0-9._]{3,60}$/', $kullaniciAdi)) {
-        return ['ok' => false, 'mesaj' => 'Kullanıcı adı 3-60 karakter olmalı; yalnızca küçük harf, rakam, nokta ve alt çizgi içerebilir.', 'onay_bekliyor' => false];
+    if (!kullanici_adi_gecerli_mi($kullaniciAdi)) {
+        return ['ok' => false, 'mesaj' => KULLANICI_ADI_KURALI, 'onay_bekliyor' => false];
     }
     if ($sifre !== $sifreTekrar) {
         return ['ok' => false, 'mesaj' => 'Şifreler birbiriyle uyuşmuyor.', 'onay_bekliyor' => false];

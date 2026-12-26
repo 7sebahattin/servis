@@ -1104,7 +1104,7 @@ require __DIR__ . '/includes/layout_ust.php';
                 <div class="form-group">
                     <label class="form-label" for="kul_kullanici_adi">Kullanıcı Adı <span class="req">*</span></label>
                     <input type="text" class="form-control" id="kul_kullanici_adi" name="kullanici_adi" required maxlength="60" autocapitalize="none" spellcheck="false" placeholder="ahmet.yilmaz">
-                    <div class="form-hint">Küçük harf, rakam, nokta (.) veya alt çizgi (_)</div>
+                    <div class="form-hint">Küçük harf, rakam, nokta (.), tire (-) veya alt çizgi (_)</div>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="kul_telefon">Telefon</label>
@@ -2732,7 +2732,7 @@ require __DIR__ . '/includes/layout_ust.php';
             const fd = new FormData(e.target);
             const payload = Object.fromEntries(fd.entries());
             payload.aktif = $('kul_aktif').checked ? 1 : 0;
-            payload.kullanici_adi = (payload.kullanici_adi || '').trim().toLowerCase();
+            payload.kullanici_adi = (payload.kullanici_adi || '').trim();
             const y = await apiPost('kullanici_kaydet', payload);
             state.data.kullanicilar = y.veri.kullanicilar;
             kullanicilariCiz();

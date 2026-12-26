@@ -548,6 +548,13 @@ function kullanici_adi_duzelt(string $ad): string
     return strtolower(strtr(trim($ad), ['İ' => 'i', 'ı' => 'i', 'I' => 'i']));
 }
 
+const KULLANICI_ADI_KURALI = 'Kullanıcı adı 3-60 karakter olmalı ve yalnızca küçük harf (a-z), rakam, nokta (.), tire (-) veya alt çizgi (_) içermelidir.';
+
+function kullanici_adi_gecerli_mi(string $ad): bool
+{
+    return preg_match('/^[a-z0-9._-]{3,60}$/D', $ad) === 1;
+}
+
 function app_debug_mi(): bool
 {
     if (defined('APP_DEBUG')) {

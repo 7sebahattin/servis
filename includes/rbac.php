@@ -140,11 +140,18 @@ function yetki_var_mi(string $yetki, ?array $kullanici = null): bool
     return in_array($yetki, $yetkiler, true);
 }
 
-function yetki_zorunlu(string $yetki, bool $api = false): void
+/**
+ * @param string|string[] $yetki Dizi verilirse yetkilerden biri yeterlidir; hata mesajında ilki yazılır.
+ */
+function yetki_zorunlu(string|array $yetki, bool $api = false): void
 {
-    if (yetki_var_mi($yetki)) {
-        return;
+    $yetkiler = (array)$yetki;
+    foreach ($yetkiler as $y) {
+        if (yetki_var_mi($y)) {
+            return;
+        }
     }
+    $yetki = $yetkiler[0];
 
     $katalog = yetki_katalogu();
     $etiket = $katalog[$yetki]['ad'] ?? $yetki;

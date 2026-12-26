@@ -25,6 +25,12 @@ if ($duzenlemeModu) {
 $superAdmin = super_admin_mi($kullanici);
 $aktifIsletmeId = aktif_isletme_id();
 $isletmeler = $superAdmin ? isletme_listele(true) : [];
+// Öğrencinin işletmesi pasifse listede yoktur; eklenmezse form öğrenciyi başka işletmeye taşır
+if ($superAdmin && $ogrenci && !in_array((int)$ogrenci['isletme_id'], array_column($isletmeler, 'id'), true)) {
+    $ogrenciIsletme = isletme_bilgisi((int)$ogrenci['isletme_id']);
+    $ogrenciIsletme['ad'] .= ' (Pasif)';
+    $isletmeler[] = $ogrenciIsletme;
+}
 $hedefAyarIsletme = $ogrenci
     ? (int)$ogrenci['isletme_id']
     : (($aktifIsletmeId !== null && $aktifIsletmeId > 0) ? $aktifIsletmeId : 0);
@@ -108,7 +114,6 @@ require __DIR__ . '/includes/layout_ust.php';
                             <?php endforeach; ?>
                         </select>
                         <?php if ($duzenlemeModu && !empty($ogrenci['tahsilatlar'])): ?>
-                            <input type="hidden" name="isletme_id" value="<?= (int)$form['isletme_id'] ?>">
                             <div class="form-hint">Tahsilat geçmişi bulunan öğrencinin işletmesi değiştirilemez.</div>
                         <?php endif; ?>
                     </div>
