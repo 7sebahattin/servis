@@ -90,6 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         .reg-brand { text-align: center; margin-bottom: 20px; }
         .reg-logo {
+            display: block;
             width: 72px;
             height: 72px;
             object-fit: contain;
@@ -97,7 +98,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             background: #eff6ff;
             padding: 6px;
             box-shadow: 0 10px 24px rgba(19, 35, 58, .16);
-            display: block;
             margin: 0 auto 10px;
         }
         .reg-badge {

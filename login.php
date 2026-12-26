@@ -73,6 +73,7 @@ $flashlar = flash_al();
         }
         .login-brand { text-align: center; margin-bottom: 24px; }
         .login-logo {
+            display: block;
             width: 84px;
             height: 84px;
             object-fit: contain;
@@ -80,7 +81,6 @@ $flashlar = flash_al();
             background: #eff6ff;
             padding: 8px;
             box-shadow: 0 10px 24px rgba(29, 78, 216, .18);
-            display: block;
             margin: 0 auto 14px;
         }
         .login-logo-fallback {
