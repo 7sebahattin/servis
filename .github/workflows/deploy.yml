@@ -65,7 +65,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      HOST: ${{ secrets.FTP_HOST || 'ftp.derspros.com.tr' }}
+      HOST: ${{ secrets.FTP_HOST || 'talom.wlsrv.com' }}
     steps:
       - name: Sunucu sertifikasını doğrula
         run: |
@@ -97,7 +97,8 @@ jobs:
       cancel-in-progress: false
 
     env:
-      FTP_HOST: ftp.derspros.com.tr
+      # ftp.derspros.com.tr ile aynı sunucu; sertifika bu ada kesildiği için bu ad kullanılır
+      FTP_HOST: talom.wlsrv.com
       REMOTE_DIR: servis.scai.tr
 
     steps:

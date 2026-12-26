@@ -21,7 +21,7 @@ cPanel > MySQL Veritabanları bölümünden aşağıdaki bilgileri doğrulayın:
 GitHub deposu **Settings > Secrets and variables > Actions** altında şu secret değerlerini ekleyin:
 - `FTP_USER` — FTPS kullanıcı adı (`ftp.derspros.com.tr`)
 - `FTP_PASS` — FTPS şifresi
-- *(İsteğe bağlı)* `FTP_HOST` — Varsayılan: `ftp.derspros.com.tr`
+- *(İsteğe bağlı)* `FTP_HOST` — Varsayılan: `talom.wlsrv.com` (`ftp.derspros.com.tr` ile aynı sunucu). Sertifika doğrulandığı için sertifikadaki adla aynı olmalıdır; hosting firması siteyi başka sunucuya taşırsa dağıtım durur ve yeni ad burada güncellenir.
 
 `main` dalına her push işleminde `.github/workflows/deploy.yml` dosyası önce `php -l` kontrolünü ve testleri (SQLite ve MySQL 8) çalıştırır, sunucunun FTPS sertifikasını doğrular; hepsi geçerse `lftp` (TLS) ile dosyaları `servis.scai.tr` klasörüne aktarır. `config.php`, `storage/`, `tests/`, `docs/` ve `README.md` dağıtım dışında tutulur.
 
