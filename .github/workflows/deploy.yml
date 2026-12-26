@@ -74,6 +74,7 @@ jobs:
             if timeout 30 openssl s_client -connect "$HOST:21" -starttls ftp \
               -servername "$HOST" -verify_hostname "$HOST" -verify_return_error \
               </dev/null >sonuc.txt 2>&1; then
+              grep -i '^connecting' sonuc.txt || true
               openssl x509 -in sonuc.txt -noout -subject -issuer -enddate
               exit 0
             fi
