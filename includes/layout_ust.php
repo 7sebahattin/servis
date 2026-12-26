@@ -131,7 +131,10 @@ $ustAltBaslik = $superAdmin
                         <?php endif; ?>
                         <button type="button" class="user-dropdown-item" data-pwa-install role="menuitem" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer;font:inherit;">📲 Uygulamayı İndir</button>
                         <div class="user-dropdown-sep"></div>
-                        <a class="user-dropdown-item danger" href="logout.php" role="menuitem">🚪 Çıkış Yap</a>
+                        <form method="post" action="logout.php" style="margin:0;">
+                            <?= csrf_input() ?>
+                            <button type="submit" class="user-dropdown-item danger" role="menuitem" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer;font-family:inherit;">🚪 Çıkış Yap</button>
+                        </form>
                     </div>
                 </div>
             <?php endif; ?>

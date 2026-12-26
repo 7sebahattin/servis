@@ -346,7 +346,7 @@ try {
                     'kullanici_yonet' => $yetkiKullanici,
                     'tanim_yonet' => $yetkiTanim,
                     'denetim_gor' => $yetkiDenetim,
-                    'rol_yonet' => $super || ($yetkiTanim && $yetkiKullanici),
+                    'rol_yonet' => $super,
                     'aktif_kullanici_id' => (int)$aktifKullanici['id'],
                     'kendi_isletme_id' => $aktifKullanici['isletme_id'],
                     'secili_isletme_id' => aktif_isletme_id(),
@@ -570,8 +570,8 @@ try {
             }
 
             $kullaniciAdi = kullanici_adi_duzelt((string)($kaynak['kullanici_adi'] ?? ($mevcut['kullanici_adi'] ?? '')));
-            if (!preg_match('/^[a-z0-9._]{3,60}$/', $kullaniciAdi)) {
-                throw new InvalidArgumentException('Kullanıcı adı 3-60 karakter olmalı ve yalnızca küçük harf, rakam, nokta (.) veya alt çizgi (_) içermelidir.', 400);
+            if (!kullanici_adi_gecerli_mi($kullaniciAdi)) {
+                throw new InvalidArgumentException(KULLANICI_ADI_KURALI, 400);
             }
 
             // Kullanıcı adı benzersizlik kontrolü
@@ -656,7 +656,7 @@ try {
                 if ($gucHata !== null) {
                     throw new InvalidArgumentException($gucHata, 400);
                 }
-                if ($sifreTekrar !== '' && !hash_equals($sifre, $sifreTekrar)) {
+                if (!hash_equals($sifre, $sifreTekrar)) {
                     throw new InvalidArgumentException('Şifre ve şifre tekrarı eşleşmiyor.', 400);
                 }
             } elseif ($sifre !== '') {
@@ -664,7 +664,7 @@ try {
                 if ($gucHata !== null) {
                     throw new InvalidArgumentException($gucHata, 400);
                 }
-                if ($sifreTekrar !== '' && !hash_equals($sifre, $sifreTekrar)) {
+                if (!hash_equals($sifre, $sifreTekrar)) {
                     throw new InvalidArgumentException('Şifre ve şifre tekrarı eşleşmiyor.', 400);
                 }
             }
@@ -762,7 +762,7 @@ try {
             if ($gucHata !== null) {
                 throw new InvalidArgumentException($gucHata, 400);
             }
-            if ($tekrar !== '' && !hash_equals($yeniSifre, $tekrar)) {
+            if (!hash_equals($yeniSifre, $tekrar)) {
                 throw new InvalidArgumentException('Yeni şifre ve tekrarı eşleşmiyor.', 400);
             }
 

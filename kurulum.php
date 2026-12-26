@@ -36,8 +36,8 @@ if ($kilitli) {
         $hata = 'Lütfen ilk işletme adını girin.';
     } elseif ($form['ad_soyad'] === '') {
         $hata = 'Lütfen ad soyad bilginizi girin.';
-    } elseif (!preg_match('/^[a-zA-Z0-9._-]{3,60}$/', $form['kullanici_adi'])) {
-        $hata = 'Kullanıcı adı 3-60 karakter olmalı ve yalnızca harf, rakam, nokta, tire veya alt çizgi içermelidir.';
+    } elseif (!kullanici_adi_gecerli_mi($form['kullanici_adi'])) {
+        $hata = KULLANICI_ADI_KURALI;
     } elseif (($gucHata = sifre_guclu_mu($sifre)) !== null) {
         $hata = $gucHata;
     } elseif (!hash_equals($sifre, $sifreTekrar)) {

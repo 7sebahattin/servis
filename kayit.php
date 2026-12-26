@@ -97,7 +97,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             background: #eff6ff;
             padding: 6px;
             box-shadow: 0 10px 24px rgba(19, 35, 58, .16);
-            margin-bottom: 10px;
+            display: block;
+            margin: 0 auto 10px;
         }
         .reg-badge {
             display: inline-block;

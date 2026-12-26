@@ -15,13 +15,25 @@ require_once dirname(__DIR__) . '/includes/bootstrap.php';
 
 giris_zorunlu(true);
 
+/**
+ * Tahsilat, rapor ve özet sayfaları da öğrenci verisi okur; öğrenci görme yetkisi olmayana
+ * bu sayfaların kullanmadığı adres ve notlar gönderilmez.
+ */
+function api_ogrenci_ozel_alan_gizle(array $ogrenci): array
+{
+    if (!yetki_var_mi('ogrenci_gor')) {
+        unset($ogrenci['adres'], $ogrenci['notlar']);
+    }
+    return $ogrenci;
+}
+
 $metot = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 $islem = trim((string)istek_param('islem', $metot === 'GET' ? 'liste' : ''));
 
 try {
     switch ($islem) {
         case 'liste':
-            yetki_zorunlu('ogrenci_gor', true);
+            yetki_zorunlu(['ogrenci_gor', 'tahsilat_ekle', 'rapor_gor'], true);
             $filtre = [
                 'q' => trim((string)istek_param('q', '')),
                 'durum' => trim((string)istek_param('durum', '')),
@@ -46,14 +58,19 @@ try {
             }
 
             json_yanit(true, 'Öğrenci listesi getirildi.', [
-                'liste' => $liste,
+                'liste' => array_map('api_ogrenci_ozel_alan_gizle', $liste),
                 'adet' => count($liste),
                 'toplam_kalan' => kurus_dan_tl($topKalanK),
                 'toplam_geciken' => kurus_dan_tl($topGecikenK),
             ]);
 
         case 'detay':
-            yetki_zorunlu('ogrenci_gor', true);
+            // Özet sayfasındaki "Borç Kartı" düğmesi WhatsApp yetkisiyle görünür
+            $detayYetkileri = ['ogrenci_gor', 'tahsilat_ekle'];
+            if (yetki_var_mi('whatsapp_paylas')) {
+                $detayYetkileri[] = 'ozet_gor';
+            }
+            yetki_zorunlu($detayYetkileri, true);
             $id = (int)istek_param('id', 0);
             if ($id <= 0) {
                 json_yanit(false, 'Geçerli bir öğrenci ID belirtilmelidir.', [], 400);
@@ -64,7 +81,7 @@ try {
             }
             $detay['isletme'] = isletme_bilgisi((int)$detay['isletme_id']);
             $detay['hatirlatma_mesaj'] = ogrenci_whatsapp_mesajlari($detay, $detay['isletme'])['hatirlatma'];
-            json_yanit(true, 'Öğrenci detayı getirildi.', $detay);
+            json_yanit(true, 'Öğrenci detayı getirildi.', api_ogrenci_ozel_alan_gizle($detay));
 
         case 'kaydet':
             if ($metot !== 'POST') {

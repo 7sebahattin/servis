@@ -80,7 +80,8 @@ $flashlar = flash_al();
             background: #eff6ff;
             padding: 8px;
             box-shadow: 0 10px 24px rgba(29, 78, 216, .18);
-            margin-bottom: 14px;
+            display: block;
+            margin: 0 auto 14px;
         }
         .login-logo-fallback {
             width: 76px;

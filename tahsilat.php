@@ -93,6 +93,9 @@ require __DIR__ . '/includes/layout_ust.php';
                             </button>
                         <?php endforeach; ?>
                     </div>
+                    <div id="yontemYokUyari" class="alert alert-warning" style="display:none;margin-bottom:0;">
+                        Bu öğrencinin işletmesi için ödeme yöntemi tanımlı değil. Lütfen Tanımlamalar ekranından ekleyin.
+                    </div>
                 <?php endif; ?>
             </div>
 
@@ -266,6 +269,9 @@ $ekScript = <<<HTML
             ilkGorunur.classList.add('active');
             seciliYontemId = parseInt(ilkGorunur.getAttribute('data-id') || '0', 10) || 0;
         }
+        if (!ilkGorunur) seciliYontemId = 0;
+        var uyari = document.getElementById('yontemYokUyari');
+        if (uyari) uyari.style.display = ilkGorunur ? 'none' : '';
     }
 
     document.querySelectorAll('.js-yontem-pill').forEach(function (btn) {
@@ -553,6 +559,10 @@ $ekScript = <<<HTML
         }
         if (!kalemler.length) {
             ServisApp.toast('Lütfen en az bir ay seçin ve tutar girin.', 'warning');
+            return;
+        }
+        if (!seciliYontemId) {
+            ServisApp.toast('Bu işletme için ödeme yöntemi tanımlı değil. Tanımlamalar ekranından ekleyin.', 'warning');
             return;
         }
 

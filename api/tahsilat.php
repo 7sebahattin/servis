@@ -21,7 +21,8 @@ $islem = trim((string)istek_param('islem', $metot === 'GET' ? 'son' : ''));
 try {
     switch ($islem) {
         case 'makbuz':
-            yetki_zorunlu('tahsilat_gor', true);
+            // Özet ve rapor sayfaları da makbuzları listeler ve dekontu buradan açar
+            yetki_zorunlu(['tahsilat_gor', 'ozet_gor', 'rapor_gor'], true);
             $id = (int)istek_param('id', 0);
             if ($id <= 0) {
                 json_yanit(false, 'Geçerli bir makbuz ID belirtilmelidir.', [], 400);

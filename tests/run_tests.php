@@ -1315,6 +1315,71 @@ try {
     assert_same($dh, ogrenci_kaydet(['telefon' => '05551112233'], $dh), 'Eski uzun dönemli öğrencinin diğer bilgileri düzenlenebiliyor');
     assert_same(['ilker', 'ilker', 'ilker'], array_map('kullanici_adi_duzelt', ['ILKER', 'İLKER', ' ılker ']), 'Büyük I/İ ile yazılan kullanıcı adı aynı');
 
+    // =========================================================================
+    test_etiket('15. Özel Rol Yetkileri, Pasif İşletme, Şifre Tekrarı, Kullanıcı Adı ve Çıkış');
+    $dnS = $tmpDizin . '/cookie_dn_super.txt';
+    $dnSB = ['X-CSRF-Token: ' . http_giris_yap($baseUrl, $dnS, 'sebahattin', 'Admin1234!')];
+    $dnApi = static fn(string $islem, array $veri): array => http_istek($baseUrl, 'api/tanimlamalar.php?islem=' . $islem, 'POST', $veri, $dnS, $dnSB, true);
+    cli_oturum_ayarla($superAdminId, null);
+    $dnIsl = (int)$dnApi('isletme_kaydet', ['ad' => 'DN İşletme', 'dekont_onek' => 'DNX', 'aktif' => 1])['json']['veri']['id'];
+    $dnOgr = ogrenci_kaydet(['isletme_id' => $dnIsl, 'ad_soyad' => 'DN Öğrenci', 'aylik_ucret' => 100, 'adres' => 'Gizli Sokak', 'notlar' => 'Gizli not', 'donem_baslangic' => '2026-01-01', 'donem_bitis' => '2026-02-28']);
+    $dnBorc = (int)$pdo->query("SELECT id FROM ogrenci_aylik_borclar WHERE ogrenci_id = {$dnOgr} ORDER BY id LIMIT 1")->fetchColumn();
+    $dnMakbuz = (int)tahsilat_kaydet(['ogrenci_id' => $dnOgr, 'odeme_tarihi' => db_today(), 'odeme_yontemi_ad' => 'Nakit', 'kalemler' => [['borc_id' => $dnBorc, 'tutar' => 10]]])['id'];
+    $dnUclar = ['liste' => 'api/ogrenciler.php?islem=liste', 'detay' => "api/ogrenciler.php?islem=detay&id={$dnOgr}", 'makbuz' => "api/tahsilat.php?islem=makbuz&id={$dnMakbuz}", 'son' => 'api/tahsilat.php?islem=son'];
+    foreach ([
+        [['tahsilat_ekle'], ['liste' => 200, 'detay' => 200, 'makbuz' => 403, 'son' => 403]],
+        [['rapor_gor'], ['liste' => 200, 'detay' => 403, 'makbuz' => 200, 'son' => 403]],
+        [['ozet_gor'], ['liste' => 403, 'detay' => 403, 'makbuz' => 200, 'son' => 403]],
+        [['ozet_gor', 'whatsapp_paylas'], ['liste' => 403, 'detay' => 200, 'makbuz' => 200, 'son' => 403]],
+        [['denetim_gor'], ['liste' => 403, 'detay' => 403, 'makbuz' => 403, 'son' => 403]],
+        [['ogrenci_gor'], ['liste' => 200, 'detay' => 200, 'makbuz' => 403, 'son' => 403]],
+    ] as $i => [$dnYetki, $beklenen]) {
+        $dnRol = rol_kaydet(['ad' => "DN Rol {$i}", 'yetkiler' => $dnYetki]);
+        $dnAd = "dn-kul.{$i}";
+        $rateLimitTemizlenecekler[] = $dnAd;
+        $dnK = $dnApi('kullanici_kaydet', ['isletme_id' => $dnIsl, 'rol_id' => $dnRol, 'kullanici_adi' => $dnAd, 'ad_soyad' => 'DN', 'sifre' => 'Deneme1234!', 'sifre_tekrar' => 'Deneme1234!', 'aktif' => 1]);
+        assert_same(200, $dnK['status'], "Tireli kullanıcı adı kabul edildi ({$dnAd})");
+        $dnKulId = (int)$dnK['json']['veri']['id'];
+        $dnC = $tmpDizin . "/cookie_dn_{$i}.txt";
+        http_giris_yap($baseUrl, $dnC, $dnAd, 'Deneme1234!');
+        $dnY = array_map(static fn(string $u): array => http_istek($baseUrl, $u, 'GET', null, $dnC), $dnUclar);
+        assert_same($beklenen, array_column(array_map(static fn($k, $y) => [$k, $y['status']], array_keys($dnY), $dnY), 1, 0), 'Uç yetkileri: ' . implode('+', $dnYetki));
+        if ($beklenen['detay'] === 200) {
+            assert_same($dnYetki === ['ogrenci_gor'], array_key_exists('adres', $dnY['detay']['json']['veri']) && array_key_exists('notlar', $dnY['detay']['json']['veri']), 'Adres ve notlar yalnızca öğrenci görme yetkisiyle gelir: ' . implode('+', $dnYetki));
+        }
+    }
+
+    // Şifre tekrarı boş veya eksikse şifre değişmez
+    $dnHash = static fn(): string => (string)$pdo->query("SELECT sifre_hash FROM kullanicilar WHERE id = {$dnKulId}")->fetchColumn();
+    $dnEski = $dnHash();
+    $dnKul = ['id' => $dnKulId, 'sifre' => 'YeniSifre123!'];
+    assert_same(400, $dnApi('kullanici_kaydet', $dnKul + ['sifre_tekrar' => ''])['status'], 'Düzenlemede boş şifre tekrarı reddedildi');
+    assert_same(400, $dnApi('kullanici_kaydet', $dnKul)['status'], 'Düzenlemede eksik şifre tekrarı reddedildi');
+    assert_same(400, $dnApi('kullanici_sifre_sifirla', ['id' => $dnKulId, 'yeni_sifre' => 'YeniSifre123!', 'yeni_sifre_tekrar' => ''])['status'], 'Sıfırlamada boş şifre tekrarı reddedildi');
+    assert_same($dnEski, $dnHash(), 'Reddedilen isteklerde şifre değişmedi');
+    assert_same(200, $dnApi('kullanici_kaydet', ['id' => $dnKulId, 'ad_soyad' => 'DN 2'])['status'], 'Şifresiz düzenleme çalışıyor');
+    assert_same(200, $dnApi('kullanici_sifre_sifirla', ['id' => $dnKulId, 'yeni_sifre' => 'YeniSifre123!', 'yeni_sifre_tekrar' => 'YeniSifre123!'])['status'], 'Eşleşen tekrar ile şifre sıfırlandı');
+    assert_same([true, false, false, false], array_map('kullanici_adi_gecerli_mi', ['ali-veli_1.a', 'ab', 'Ali', "ali\n"]), 'Kullanıcı adı kuralı tek yerde');
+
+    // Pasif işletmenin öğrencisi kendi işletmesiyle açılır
+    $dnApi('isletme_durum', ['id' => $dnIsl, 'aktif' => 0]);
+    // Üst çubuktaki işletme seçici sayılmasın diye yalnızca form bölümüne bakılır
+    $dnFormAl = static fn(string $u): string => (string)strstr(http_istek($baseUrl, $u, 'GET', null, $dnS)['body'], 'id="ogrenciForm"');
+    $dnForm = $dnFormAl("ogrenci_kayit.php?id={$dnOgr}");
+    assert_true(preg_match('/<option value="' . $dnIsl . '" selected>\s*DN İşletme \(Pasif\)/u', $dnForm) === 1, 'Pasif işletme formda seçili geliyor');
+    assert_same(1, substr_count($dnForm, 'name="isletme_id"'), 'Formda tek isletme_id alanı var');
+    $dnYeni = $dnFormAl('ogrenci_kayit.php');
+    assert_true($dnYeni !== '' && !str_contains($dnYeni, 'DN İşletme'), 'Yeni kayıtta pasif işletme sunulmuyor');
+
+    // Çıkış yalnızca CSRF anahtarlı POST ile
+    $dnCikis = static fn(string $metot, ?array $veri): array => http_istek($baseUrl, 'logout.php', $metot, $veri, $dnS);
+    $dnAcik = static fn(): bool => http_istek($baseUrl, 'api/ozet.php', 'GET', null, $dnS)['status'] === 200;
+    assert_true($dnCikis('GET', null)['status'] === 302 && $dnAcik(), 'GET ile çıkış yapılmadı');
+    assert_true($dnCikis('POST', ['csrf_token' => 'yanlis'])['status'] === 403 && $dnAcik(), 'Yanlış anahtarla çıkış yapılmadı');
+    $dnTok = html_csrf_ayikla(http_istek($baseUrl, 'index.php', 'GET', null, $dnS)['body']);
+    assert_true($dnCikis('POST', ['csrf_token' => $dnTok])['status'] === 302 && !$dnAcik(), 'Doğru anahtarla çıkış yapıldı');
+    assert_same(302, $dnCikis('POST', ['csrf_token' => $dnTok])['status'], 'Oturum bitmişken çıkış girişe yönlendirdi');
+
 } catch (Throwable $e) {
     $testSayac['toplam']++;
     $testSayac['basarisiz']++;
