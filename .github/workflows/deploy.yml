@@ -101,6 +101,7 @@ jobs:
       # ftp.derspros.com.tr ile aynı sunucu; sertifika bu ada kesildiği için bu ad kullanılır
       FTP_HOST: talom.wlsrv.com
       REMOTE_DIR: servis.scai.tr
+      SITE: https://servis.scai.tr
 
     steps:
       - name: Depoyu indir
@@ -124,7 +125,11 @@ jobs:
             exit 1
           fi
 
-          lftp -u "$FTP_USER,$FTP_PASS" "ftp://$HOST:21" <<EOF
+          # Önbellek betiğinin adı tahmin edilemesin ve kayıtlarda görünmesin
+          BETIK="onbellek-$(openssl rand -hex 24).php"
+          echo "::add-mask::$BETIK"
+
+          cat >"$RUNNER_TEMP/ayar.lftp" <<EOF
           set cmd:fail-exit true
           set ftp:ssl-force true
           set ftp:ssl-allow true
@@ -137,6 +142,10 @@ jobs:
           set net:max-retries 5
           set net:reconnect-interval-base 8
           set net:reconnect-interval-multiplier 1.5
+          EOF
+
+          lftp -u "$FTP_USER,$FTP_PASS" "ftp://$HOST:21" <<EOF
+          source $RUNNER_TEMP/ayar.lftp
           mirror --reverse --verbose --no-perms --parallel=2 \
             --exclude '^\.git' \
             --exclude '^\.well-known/' \
@@ -159,6 +168,20 @@ jobs:
             --exclude-glob '*.log' \
             --exclude-glob node_modules/ \
             ./ "$REMOTE_DIR/"
+          put .github/onbellek_temizle.php -o "$REMOTE_DIR/$BETIK"
           bye
           EOF
+
+          # Sunucu, önbelleği temizlenmezse yüklenen PHP dosyalarının eski hâlini çalıştırabiliyor
+          SONUC="$(curl -sS --fail --max-time 30 --retry 3 --retry-delay 3 "$SITE/$BETIK" || true)"
+          echo "PHP önbelleği: ${SONUC:0:3000}"
+          if ! jq -e '.betik_silindi' <<<"$SONUC" >/dev/null 2>&1; then
+            lftp -u "$FTP_USER,$FTP_PASS" "ftp://$HOST:21" \
+              -e "source $RUNNER_TEMP/ayar.lftp; rm -f $REMOTE_DIR/$BETIK; bye" \
+              || echo "::warning::Geçici önbellek betiği sunucudan silinemedi."
+          fi
+          if ! jq -e '.ok' <<<"$SONUC" >/dev/null 2>&1; then
+            echo "::error::Dosyalar yüklendi ama PHP önbelleği temizlenemedi; site bir süre eski sürümü gösterebilir. Hosting panelinden OPcache'i sıfırlayın."
+            exit 1
+          fi
 

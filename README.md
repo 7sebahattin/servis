@@ -23,7 +23,7 @@ GitHub deposu **Settings > Secrets and variables > Actions** altında şu secret
 - `FTP_PASS` — FTPS şifresi
 - *(İsteğe bağlı)* `FTP_HOST` — Varsayılan: `talom.wlsrv.com` (`ftp.derspros.com.tr` ile aynı sunucu). Sertifika doğrulandığı için sertifikadaki adla aynı olmalıdır; hosting firması siteyi başka sunucuya taşırsa dağıtım durur ve yeni ad burada güncellenir.
 
-`main` dalına her push işleminde `.github/workflows/deploy.yml` dosyası önce `php -l` kontrolünü ve testleri (SQLite ve MySQL 8) çalıştırır, sunucunun FTPS sertifikasını doğrular; hepsi geçerse `lftp` (TLS) ile dosyaları `servis.scai.tr` klasörüne aktarır. `config.php`, `storage/`, `tests/`, `docs/` ve `README.md` dağıtım dışında tutulur.
+`main` dalına her push işleminde `.github/workflows/deploy.yml` dosyası önce `php -l` kontrolünü ve testleri (SQLite ve MySQL 8) çalıştırır, sunucunun FTPS sertifikasını doğrular; hepsi geçerse `lftp` (TLS) ile dosyaları `servis.scai.tr` klasörüne aktarır. Ardından tek kullanımlık bir betikle PHP önbelleğini (OPcache) temizler; temizleyemezse dağıtım hata verir ve OPcache'in hosting panelinden sıfırlanması gerekir. `config.php`, `storage/`, `tests/`, `docs/` ve `README.md` dağıtım dışında tutulur.
 
 ### 3. `config.php` Yapılandırması
 Sunucuda `servis.scai.tr/config.example.php` dosyasını `config.php` olarak kopyalayın ve doldurun:
