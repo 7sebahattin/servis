@@ -64,7 +64,7 @@ jobs:
           set net:max-retries 5
           set net:reconnect-interval-base 8
           set net:reconnect-interval-multiplier 1.5
-          mirror --reverse --verbose --no-perms --delete --parallel=2 \
+          mirror --reverse --verbose --no-perms --parallel=2 \
             --exclude '^\.git' \
             --exclude '^\.well-known/' \
             --exclude '^cgi-bin/' \
