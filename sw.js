@@ -1,5 +1,5 @@
 /* Okul Servisi Takip — Service Worker (PWA) */
-const CACHE_NAME = 'servis-takip-v1';
+const CACHE_NAME = 'servis-takip-v2';
 const STATIC_ASSETS = [
   'offline.html',
   'manifest.json',

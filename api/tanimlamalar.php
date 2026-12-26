@@ -235,6 +235,9 @@ function api_ayarlari_paketle(array $kullanici): array
         'whatsapp_borc_sablon' => $borcSablon,
         'whatsapp_hatirlatma_sablon' => $borcSablon,
         'whatsapp_rapor_sablon' => $raporSablon,
+        'kayit_acik' => $ham['kayit_acik'] ?? '1',
+        'kayit_onay_gerekli' => $ham['kayit_onay_gerekli'] ?? '0',
+        'kayit_varsayilan_rol' => $ham['kayit_varsayilan_rol'] ?? 'isletme_yoneticisi',
     ]);
 }
 
@@ -993,6 +996,9 @@ try {
                 'whatsapp_borc_sablon' => 'WhatsApp borç hatırlatma mesaj şablonu',
                 'whatsapp_hatirlatma_sablon' => 'WhatsApp borç hatırlatma mesaj şablonu',
                 'whatsapp_rapor_sablon' => 'WhatsApp öğrenci alacak raporu mesaj şablonu',
+                'kayit_acik' => 'Self-servis üye kaydı açık/kapalı',
+                'kayit_onay_gerekli' => 'Yeni üyeler için yönetici onayı gerekli mi',
+                'kayit_varsayilan_rol' => 'Yeni üyelerin varsayılan rol kodu',
             ];
 
             $girdi = [];
@@ -1024,10 +1030,14 @@ try {
                 throw new InvalidArgumentException('Dönem başlangıç tarihi bitiş tarihinden sonra olamaz.', 400);
             }
 
+            $sadeceSuperAyarlar = ['kayit_acik', 'kayit_onay_gerekli', 'kayit_varsayilan_rol'];
             $kaydedilenAnahtarlar = [];
             foreach ($girdi as $anahtar => $degerHam) {
                 $anahtar = trim((string)$anahtar);
                 if (!isset($izinliAyarlar[$anahtar])) {
+                    continue;
+                }
+                if (in_array($anahtar, $sadeceSuperAyarlar, true) && !$super) {
                     continue;
                 }
                 $deger = trim((string)$degerHam);
@@ -1041,9 +1051,19 @@ try {
                     $deger = mb_substr($deger !== '' ? $deger : '₺', 0, 10, 'UTF-8');
                 } elseif ($anahtar === 'uygulama_adi') {
                     $deger = mb_substr($deger !== '' ? $deger : 'Servis Takip', 0, 80, 'UTF-8');
+                } elseif ($anahtar === 'kayit_acik' || $anahtar === 'kayit_onay_gerekli') {
+                    $deger = in_array(strtolower($deger), ['1', 'true', 'evet', 'on'], true) ? '1' : '0';
+                } elseif ($anahtar === 'kayit_varsayilan_rol') {
+                    $rChk = db()->prepare('SELECT kod FROM roller WHERE kod = ? AND aktif = 1 AND tum_isletmeler = 0 LIMIT 1');
+                    $rChk->execute([$deger]);
+                    $bulunanKod = $rChk->fetchColumn();
+                    if (!$bulunanKod) {
+                        throw new InvalidArgumentException('Varsayılan kayıt rolü geçerli ve işletme bazlı bir rol olmalıdır.', 400);
+                    }
+                    $deger = (string)$bulunanKod;
                 }
 
-                ayar_kaydet($anahtar, $deger, $isletmeId, $izinliAyarlar[$anahtar]);
+                ayar_kaydet($anahtar, $deger, in_array($anahtar, $sadeceSuperAyarlar, true) ? 0 : $isletmeId, $izinliAyarlar[$anahtar]);
                 $kaydedilenAnahtarlar[] = $anahtar;
 
                 // Uyumluluk eşitlemesi: goc.php / rapor_servis.php ile iki anahtar da güncel kalsın

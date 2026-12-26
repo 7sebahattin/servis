@@ -129,6 +129,7 @@ $ustAltBaslik = $superAdmin
                         <?php if ($tanimYetkisi): ?>
                             <a class="user-dropdown-item" href="tanimlamalar.php" role="menuitem">⚙️ Tanımlamalar</a>
                         <?php endif; ?>
+                        <button type="button" class="user-dropdown-item" data-pwa-install role="menuitem" style="width:100%;border:0;background:transparent;text-align:left;cursor:pointer;font:inherit;">📲 Uygulamayı İndir</button>
                         <div class="user-dropdown-sep"></div>
                         <a class="user-dropdown-item danger" href="logout.php" role="menuitem">🚪 Çıkış Yap</a>
                     </div>

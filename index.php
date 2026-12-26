@@ -141,6 +141,20 @@ require __DIR__ . '/includes/layout_ust.php';
     <?php endif; ?>
 </section>
 
+<section id="pwaInstallBanner" class="card" style="display:none;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;background:linear-gradient(135deg,#FFFBEB,#FEF3C7);border:1px solid #FCD34D;">
+    <div style="display:flex;align-items:center;gap:12px;min-width:0;">
+        <img src="assets/icons/logo.png" alt="" width="44" height="44" style="border-radius:12px;flex-shrink:0;">
+        <div style="min-width:0;">
+            <strong style="display:block;font-size:14px;color:#13233A;">Mobil Uygulamayı İndir</strong>
+            <span style="display:block;font-size:12px;color:#78350F;">Ana ekranınıza ekleyip tek dokunuşla açın.</span>
+        </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <button type="button" class="btn btn-primary btn-sm" data-pwa-install>📲 İndir</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-pwa-dismiss aria-label="Gizle" style="padding:0 10px;">&times;</button>
+    </div>
+</section>
+
 <?php if ($ogrenciGorYetki): ?>
     <section class="card">
         <div class="card-body">

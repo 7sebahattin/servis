@@ -95,10 +95,12 @@ $altTanimYetkisi = yetki_var_mi('tanim_yonet', $kullanici)
     </div>
 </div>
 
+<?php require __DIR__ . '/pwa_modal.php'; ?>
+
 <div id="toastContainer" class="toast-wrap" aria-live="polite"></div>
 
-<script src="assets/js/app.js?v=1"></script>
-<script src="assets/js/whatsapp_paylas.js?v=1"></script>
+<script src="assets/js/app.js?v=2"></script>
+<script src="assets/js/whatsapp_paylas.js?v=2"></script>
 <?= $ekScript ?>
 <script>
 if ('serviceWorker' in navigator) {

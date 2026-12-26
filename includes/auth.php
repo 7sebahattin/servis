@@ -510,3 +510,217 @@ function sifre_degistir(int $kullaniciId, string $mevcutSifre, string $yeniSifre
 
     return ['ok' => true, 'mesaj' => 'Şifreniz başarıyla güncellendi.'];
 }
+
+function uye_kayit_acik_mi(): bool
+{
+    return ayar_getir('kayit_acik', '1', 0) === '1';
+}
+
+function uye_kayit_limit_kontrol(): ?string
+{
+    $dosya = giris_deneme_dosyasi('__uye_kayit__');
+    $simdi = time();
+    $pencere = 1800; // 30 dakika
+    $maks = 5;
+
+    if (!is_file($dosya)) {
+        return null;
+    }
+
+    $icerik = @file_get_contents($dosya);
+    $kayitlar = is_string($icerik) ? json_decode($icerik, true) : null;
+    if (!is_array($kayitlar)) {
+        return null;
+    }
+
+    $kayitlar = array_values(array_filter($kayitlar, static fn ($t): bool => is_int($t) && ($simdi - $t) < $pencere));
+    if (count($kayitlar) >= $maks) {
+        return 'Kısa sürede çok fazla kayıt denemesi yapıldı. Lütfen daha sonra tekrar deneyin.';
+    }
+    return null;
+}
+
+function uye_kayit_limit_ekle(): void
+{
+    $dosya = giris_deneme_dosyasi('__uye_kayit__');
+    $simdi = time();
+    $pencere = 1800;
+    $kayitlar = [];
+
+    if (is_file($dosya)) {
+        $icerik = @file_get_contents($dosya);
+        $cozulen = is_string($icerik) ? json_decode($icerik, true) : null;
+        if (is_array($cozulen)) {
+            $kayitlar = array_values(array_filter($cozulen, static fn ($t): bool => is_int($t) && ($simdi - $t) < $pencere));
+        }
+    }
+
+    $kayitlar[] = $simdi;
+    @file_put_contents($dosya, json_encode($kayitlar), LOCK_EX);
+}
+
+/**
+ * Self-servis üye kaydı: her yeni üye kendi izole işletmesiyle sisteme dahil olur.
+ * Süper Yönetici, Tanımlamalar > Sistem & WhatsApp altından kayıt açma/kapama,
+ * onay gereksinimi ve varsayılan rolü dinamik olarak yönetebilir.
+ */
+function uye_kayit_yap(array $veri): array
+{
+    if (!uye_kayit_acik_mi()) {
+        return ['ok' => false, 'mesaj' => 'Yeni üye kaydı şu anda yönetici tarafından kapatılmıştır.', 'onay_bekliyor' => false];
+    }
+
+    $limitHata = uye_kayit_limit_kontrol();
+    if ($limitHata !== null) {
+        return ['ok' => false, 'mesaj' => $limitHata, 'onay_bekliyor' => false];
+    }
+
+    $isletmeAdi = trim((string)($veri['isletme_adi'] ?? ''));
+    $adSoyad = trim((string)($veri['ad_soyad'] ?? ''));
+    $kullaniciAdi = strtolower(trim((string)($veri['kullanici_adi'] ?? '')));
+    $telefon = telefon_temizle((string)($veri['telefon'] ?? ''));
+    $sifre = (string)($veri['sifre'] ?? '');
+    $sifreTekrar = (string)($veri['sifre_tekrar'] ?? '');
+
+    if ($isletmeAdi === '' || mb_strlen($isletmeAdi, 'UTF-8') < 2) {
+        return ['ok' => false, 'mesaj' => 'Servis / İşletme adı en az 2 karakter olmalıdır.', 'onay_bekliyor' => false];
+    }
+    if ($adSoyad === '' || mb_strlen($adSoyad, 'UTF-8') < 2) {
+        return ['ok' => false, 'mesaj' => 'Ad Soyad en az 2 karakter olmalıdır.', 'onay_bekliyor' => false];
+    }
+    if (!preg_match('/^[a-z0-9._]{3,60}$/', $kullaniciAdi)) {
+        return ['ok' => false, 'mesaj' => 'Kullanıcı adı 3-60 karakter olmalı; yalnızca küçük harf, rakam, nokta ve alt çizgi içerebilir.', 'onay_bekliyor' => false];
+    }
+    if ($sifre !== $sifreTekrar) {
+        return ['ok' => false, 'mesaj' => 'Şifreler birbiriyle uyuşmuyor.', 'onay_bekliyor' => false];
+    }
+    $gucHata = sifre_guclu_mu($sifre);
+    if ($gucHata !== null) {
+        return ['ok' => false, 'mesaj' => $gucHata, 'onay_bekliyor' => false];
+    }
+
+    $pdo = db();
+
+    // Kullanıcı adı benzersizlik kontrolü
+    $chk = $pdo->prepare('SELECT id FROM kullanicilar WHERE LOWER(kullanici_adi) = LOWER(?) LIMIT 1');
+    $chk->execute([$kullaniciAdi]);
+    if ($chk->fetchColumn()) {
+        return ['ok' => false, 'mesaj' => 'Bu kullanıcı adı zaten kullanılıyor. Lütfen başka bir kullanıcı adı seçin.', 'onay_bekliyor' => false];
+    }
+
+    // Varsayılan rol (asla tum_isletmeler=1 olan bir rol atanamaz)
+    $varsayilanRolKod = trim(ayar_getir('kayit_varsayilan_rol', 'isletme_yoneticisi', 0));
+    $rolStmt = $pdo->prepare(
+        'SELECT id, kod FROM roller WHERE kod = ? AND aktif = 1 AND tum_isletmeler = 0 LIMIT 1'
+    );
+    $rolStmt->execute([$varsayilanRolKod !== '' ? $varsayilanRolKod : 'isletme_yoneticisi']);
+    $rol = $rolStmt->fetch();
+    if (!$rol) {
+        $rol = $pdo->query(
+            'SELECT id, kod FROM roller WHERE aktif = 1 AND tum_isletmeler = 0 ORDER BY sira ASC, id ASC LIMIT 1'
+        )->fetch();
+    }
+    if (!$rol) {
+        return ['ok' => false, 'mesaj' => 'Kayıt için uygun bir kullanıcı rolü tanımlı değil. Lütfen yönetici ile iletişime geçin.', 'onay_bekliyor' => false];
+    }
+
+    $onayGerekli = ayar_getir('kayit_onay_gerekli', '0', 0) === '1';
+    $kullaniciAktif = $onayGerekli ? 0 : 1;
+
+    $temizOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $isletmeAdi) ?: '') ?? '');
+    $dekontOnek = substr($temizOnek !== '' ? $temizOnek : ayar_getir('dekont_onek', 'SRV', 0), 0, 3);
+    if (strlen($dekontOnek) < 2) {
+        $dekontOnek = 'SRV';
+    }
+    $paraBirimi = ayar_getir('para_birimi', '₺', 0);
+    if ($paraBirimi === '') {
+        $paraBirimi = '₺';
+    }
+
+    $simdi = db_now();
+    $hash = password_hash($sifre, PASSWORD_DEFAULT);
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare(
+            'INSERT INTO isletmeler
+                (ad, yetkili_ad, telefon, dekont_baslik, dekont_alt_not, dekont_onek, para_birimi, aktif, olusturma_tarihi, guncelleme_tarihi)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)'
+        )->execute([
+            mb_substr($isletmeAdi, 0, 150, 'UTF-8'),
+            mb_substr($adSoyad, 0, 120, 'UTF-8'),
+            $telefon,
+            mb_substr($isletmeAdi, 0, 150, 'UTF-8'),
+            'Ödemeniz için teşekkür ederiz.',
+            $dekontOnek,
+            $paraBirimi,
+            $simdi,
+            $simdi,
+        ]);
+        $isletmeId = (int)$pdo->lastInsertId();
+
+        $pdo->prepare(
+            'INSERT INTO kullanicilar
+                (isletme_id, rol_id, kullanici_adi, sifre_hash, ad_soyad, telefon, aktif, son_giris_tarihi, son_giris_ip, olusturma_tarihi, guncelleme_tarihi)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $isletmeId,
+            (int)$rol['id'],
+            $kullaniciAdi,
+            $hash,
+            mb_substr($adSoyad, 0, 120, 'UTF-8'),
+            $telefon,
+            $kullaniciAktif,
+            $onayGerekli ? null : $simdi,
+            $onayGerekli ? '' : istemci_ip(),
+            $simdi,
+            $simdi,
+        ]);
+        $kullaniciId = (int)$pdo->lastInsertId();
+
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        error_log('[uye_kayit_yap] ' . $e->getMessage());
+        return ['ok' => false, 'mesaj' => 'Kayıt işlemi tamamlanamadı. Lütfen bilgilerinizi kontrol edip tekrar deneyin.', 'onay_bekliyor' => false];
+    }
+
+    uye_kayit_limit_ekle();
+
+    denetim_yaz(
+        $onayGerekli ? 'uye_kayit_onay_bekliyor' : 'uye_kayit',
+        'kullanicilar',
+        $kullaniciId,
+        [
+            'kullanici_adi' => $kullaniciAdi,
+            'ad_soyad' => $adSoyad,
+            'isletme_adi' => $isletmeAdi,
+            'rol_kod' => $rol['kod'],
+            'onay_gerekli' => $onayGerekli,
+        ],
+        $isletmeId
+    );
+
+    if (!$onayGerekli) {
+        kullanici_oturum_ac($kullaniciId);
+        aktif_kullanici(true);
+        return [
+            'ok' => true,
+            'mesaj' => 'Hoş geldiniz! Hesabınız ve servis paneliniz oluşturuldu.',
+            'onay_bekliyor' => false,
+            'kullanici_id' => $kullaniciId,
+            'isletme_id' => $isletmeId,
+        ];
+    }
+
+    return [
+        'ok' => true,
+        'mesaj' => 'Kaydınız başarıyla alındı. Süper Yönetici onayının ardından kullanıcı adınızla giriş yapabilirsiniz.',
+        'onay_bekliyor' => true,
+        'kullanici_id' => $kullaniciId,
+        'isletme_id' => $isletmeId,
+    ];
+}
+

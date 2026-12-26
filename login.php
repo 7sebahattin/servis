@@ -222,8 +222,24 @@ $flashlar = flash_al();
         <button class="login-btn" type="submit">Giriş Yap</button>
     </form>
 
+    <?php if (uye_kayit_acik_mi()): ?>
+        <div style="margin-top:14px;text-align:center;">
+            <a href="kayit.php" style="display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:46px;border-radius:13px;border:1.5px solid #cbd5e1;background:#ffffff;color:#13233A;font-size:14.5px;font-weight:700;text-decoration:none;">
+                ✨ Hesabın yok mu? Ücretsiz Üye Ol
+            </a>
+        </div>
+    <?php endif; ?>
+
+    <div style="margin-top:10px;">
+        <button type="button" data-pwa-install style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:44px;border-radius:12px;border:1.5px solid #FCD34D;background:#FEF3C7;color:#78350F;font-size:13.5px;font-weight:700;cursor:pointer;">
+            📲 Mobil Uygulamayı İndir
+        </button>
+    </div>
+
     <div class="login-footer">servis.scai.tr · Güvenli Oturum</div>
 </main>
+<?php require __DIR__ . '/includes/pwa_modal.php'; ?>
+<script src="assets/js/app.js?v=2"></script>
 <script>
 (function () {
     var btn = document.getElementById('pwToggle');
@@ -236,7 +252,13 @@ $flashlar = flash_al();
             btn.setAttribute('aria-label', gizli ? 'Şifreyi gizle' : 'Şifreyi göster');
         });
     }
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+            navigator.serviceWorker.register('sw.js').catch(function () {});
+        });
+    }
 })();
 </script>
 </body>
 </html>
+

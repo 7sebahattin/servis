@@ -294,6 +294,124 @@
             });
             sync();
         });
+
+        // PWA "Uygulamayı İndir" tetikleyicileri
+        initPwaInstall();
+    }
+
+    var pwaDeferredPrompt = null;
+
+    function pwaStandaloneMi() {
+        return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
+            || window.navigator.standalone === true;
+    }
+
+    function pwaModalGuncelle() {
+        var directWrap = document.getElementById('pwaDirectWrap');
+        var installedBox = document.getElementById('pwaInstalledBox');
+        var iosGuide = document.getElementById('pwaIosGuide');
+        var androidGuide = document.getElementById('pwaAndroidGuide');
+        var desktopGuide = document.getElementById('pwaDesktopGuide');
+        var kurulu = pwaStandaloneMi();
+
+        if (installedBox) installedBox.style.display = kurulu ? 'block' : 'none';
+        if (directWrap) directWrap.style.display = (!kurulu && pwaDeferredPrompt) ? 'block' : 'none';
+
+        var ua = navigator.userAgent || '';
+        var isIos = /iPhone|iPad|iPod/i.test(ua);
+        var isAndroid = /Android/i.test(ua);
+        if (iosGuide && androidGuide && desktopGuide) {
+            if (isIos) {
+                iosGuide.style.borderColor = '#F59E0B';
+                iosGuide.style.background = '#FFFBEB';
+            } else if (isAndroid) {
+                androidGuide.style.borderColor = '#0E9F6E';
+                androidGuide.style.background = '#F0FDF4';
+            } else {
+                desktopGuide.style.borderColor = '#13233A';
+                desktopGuide.style.background = '#F8FAFD';
+            }
+        }
+    }
+
+    async function uygulamaIndir() {
+        var dd = document.getElementById('userDropdown');
+        if (dd) dd.classList.remove('open');
+
+        if (pwaStandaloneMi()) {
+            toast('Uygulama cihazınızda zaten yüklü.', 'success');
+            return;
+        }
+
+        if (pwaDeferredPrompt) {
+            try {
+                pwaDeferredPrompt.prompt();
+                var choice = await pwaDeferredPrompt.userChoice;
+                if (choice && choice.outcome === 'accepted') {
+                    toast('Uygulama ana ekranınıza ekleniyor...', 'success');
+                    pwaDeferredPrompt = null;
+                    var banner = document.getElementById('pwaInstallBanner');
+                    if (banner) banner.style.display = 'none';
+                    return;
+                }
+            } catch (e) {
+                // Fallback olarak rehber modalını aç
+            }
+        }
+
+        pwaModalGuncelle();
+        modalAc('uygulamaIndirModal');
+    }
+
+    function initPwaInstall() {
+        window.addEventListener('beforeinstallprompt', function (e) {
+            e.preventDefault();
+            pwaDeferredPrompt = e;
+            pwaModalGuncelle();
+        });
+
+        window.addEventListener('appinstalled', function () {
+            pwaDeferredPrompt = null;
+            var banner = document.getElementById('pwaInstallBanner');
+            if (banner) banner.style.display = 'none';
+            modalKapat('uygulamaIndirModal');
+            toast('Uygulama başarıyla yüklendi!', 'success');
+        });
+
+        document.addEventListener('click', function (e) {
+            var trigger = e.target.closest('[data-pwa-install]');
+            if (trigger) {
+                e.preventDefault();
+                uygulamaIndir();
+                return;
+            }
+            var dismiss = e.target.closest('[data-pwa-dismiss]');
+            if (dismiss) {
+                var banner = document.getElementById('pwaInstallBanner');
+                if (banner) banner.style.display = 'none';
+                try { localStorage.setItem('servis_pwa_banner_gizle', '1'); } catch (_) {}
+            }
+        });
+
+        var directBtn = document.getElementById('pwaDirectInstallBtn');
+        if (directBtn) {
+            directBtn.addEventListener('click', function () {
+                if (pwaDeferredPrompt) {
+                    modalKapat('uygulamaIndirModal');
+                    uygulamaIndir();
+                }
+            });
+        }
+
+        // Ana sayfadaki "Uygulamayı İndir" tanıtım kartını yalnızca tarayıcıdayken ve gizlenmemişse göster
+        var banner = document.getElementById('pwaInstallBanner');
+        if (banner) {
+            var gizli = false;
+            try { gizli = localStorage.getItem('servis_pwa_banner_gizle') === '1'; } catch (_) {}
+            if (!pwaStandaloneMi() && !gizli) {
+                banner.style.display = 'flex';
+            }
+        }
     }
 
     if (document.readyState === 'loading') {
@@ -318,6 +436,8 @@
         sheetAc: modalAc,
         sheetKapat: modalKapat,
         ayFarkEkle: ayFarkEkle,
-        debounce: debounce
+        debounce: debounce,
+        uygulamaIndir: uygulamaIndir
     };
 })(window, document);
+

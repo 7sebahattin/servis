@@ -897,6 +897,40 @@ require __DIR__ . '/includes/layout_ust.php';
                 </div>
             </div>
 
+            <?php if ($superAdmin): ?>
+            <div class="card">
+                <div class="card-header">
+                    <h2 class="card-title">👥 Üye Kaydı Ayarları (Self-Servis)</h2>
+                    <span class="badge badge-success">Süper Yönetici</span>
+                </div>
+                <div class="card-body">
+                    <div class="grid-3">
+                        <div class="form-group">
+                            <label class="form-label" for="ayar_kayit_acik">Yeni Üye Kaydı</label>
+                            <select class="form-control" id="ayar_kayit_acik" name="kayit_acik">
+                                <option value="1">Açık (Herkes üye olabilir)</option>
+                                <option value="0">Kapalı (Sadece yönetici ekler)</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="ayar_kayit_onay">Kayıt Onay Modu</label>
+                            <select class="form-control" id="ayar_kayit_onay" name="kayit_onay_gerekli">
+                                <option value="0">Hemen Aktif (Onaysız giriş)</option>
+                                <option value="1">Süper Yönetici Onayı Gerekli</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="ayar_kayit_rol">Yeni Üye Varsayılan Rolü</label>
+                            <select class="form-control" id="ayar_kayit_rol" name="kayit_varsayilan_rol">
+                                <option value="isletme_yoneticisi">İşletme Yöneticisi</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-hint">Üye olan her kullanıcı kendi izole işletmesiyle başlar; tüm işletmeleri ve kullanıcıları bu panelden takip edebilirsiniz.</div>
+                </div>
+            </div>
+            <?php endif; ?>
+
             <div class="card">
                 <div class="card-header">
                     <h2 class="card-title">💬 WhatsApp Mesaj Şablonları</h2>
@@ -2436,6 +2470,24 @@ require __DIR__ . '/includes/layout_ust.php';
         $('ayar_wa_dekont').value = a.whatsapp_dekont_sablon || '';
         $('ayar_wa_borc').value = a.whatsapp_borc_sablon || a.whatsapp_hatirlatma_sablon || '';
         $('ayar_wa_rapor').value = a.whatsapp_rapor_sablon || '';
+
+        if ($('ayar_kayit_acik')) {
+            $('ayar_kayit_acik').value = (String(a.kayit_acik ?? '1') === '0') ? '0' : '1';
+        }
+        if ($('ayar_kayit_onay')) {
+            $('ayar_kayit_onay').value = (String(a.kayit_onay_gerekli ?? '0') === '1') ? '1' : '0';
+        }
+        if ($('ayar_kayit_rol')) {
+            const sel = $('ayar_kayit_rol');
+            const roller = (state.data?.roller || []).filter((r) => Number(r.aktif) === 1 && Number(r.tum_isletmeler) !== 1);
+            if (roller.length) {
+                sel.innerHTML = roller.map((r) => `<option value="${esc(r.kod)}">${esc(r.ad)}</option>`).join('');
+            }
+            const hedef = a.kayit_varsayilan_rol || 'isletme_yoneticisi';
+            if (Array.from(sel.options).some((o) => o.value === hedef)) {
+                sel.value = hedef;
+            }
+        }
     }
 
     function degiskenEkle(degisken) {
@@ -2458,6 +2510,8 @@ require __DIR__ . '/includes/layout_ust.php';
         giris_basarisiz: { etiket: 'Başarısız Giriş', sinif: 'err', badge: 'badge-danger' },
         giris_engellendi: { etiket: 'Giriş Engellendi', sinif: 'err', badge: 'badge-danger' },
         ilk_kurulum: { etiket: 'İlk Kurulum', sinif: 'ok', badge: 'badge-success' },
+        uye_kayit: { etiket: 'Yeni Üye Kaydı', sinif: 'ok', badge: 'badge-success' },
+        uye_kayit_onay_bekliyor: { etiket: 'Üye Kaydı (Onay Bekliyor)', sinif: 'warn', badge: 'badge-warning' },
         sifre_degistir: { etiket: 'Şifre Değiştirildi', sinif: 'warn', badge: 'badge-warning' },
         kullanici_ekle: { etiket: 'Kullanıcı Eklendi', sinif: 'ok', badge: 'badge-success' },
         kullanici_guncelle: { etiket: 'Kullanıcı Güncellendi', sinif: 'warn', badge: 'badge-warning' },
@@ -2803,6 +2857,11 @@ require __DIR__ . '/includes/layout_ust.php';
                     whatsapp_borc_sablon: $('ayar_wa_borc').value,
                     whatsapp_rapor_sablon: $('ayar_wa_rapor').value,
                 };
+                if ($('ayar_kayit_acik')) {
+                    ayarlar.kayit_acik = $('ayar_kayit_acik').value;
+                    ayarlar.kayit_onay_gerekli = $('ayar_kayit_onay').value;
+                    ayarlar.kayit_varsayilan_rol = $('ayar_kayit_rol').value;
+                }
                 const y = await apiPost('ayar_kaydet', { ayarlar });
                 state.data.ayarlar = y.veri.ayarlar;
                 ayarlariFormaYukle();
