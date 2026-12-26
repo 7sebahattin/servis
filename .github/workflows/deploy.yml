@@ -79,7 +79,9 @@ jobs:
             fi
             sleep 5
           done
-          grep -iE 'verif|error|subject|issuer|connect' sonuc.txt || true
+          grep -iE 'verif|connect' sonuc.txt || true
+          # Yalnızca tanı için: sertifikanın hangi adlara ait olduğunu göster (bilgi gönderilmez)
+          timeout 30 openssl s_client -connect "$HOST:21" -starttls ftp -servername "$HOST" </dev/null >sonuc.txt 2>/dev/null
           openssl x509 -in sonuc.txt -noout -subject -issuer -enddate -ext subjectAltName || true
           echo "::error::FTPS sunucusunun sertifikası doğrulanamadı. FTP_HOST, sertifikadaki adla aynı olmalı ve sertifika geçerli olmalı."
           exit 1
