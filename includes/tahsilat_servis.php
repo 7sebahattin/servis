@@ -18,33 +18,41 @@ function makbuz_no_uret(int $isletmeId): string
     }
     $onek = substr($onek, 0, 8);
 
-    $ym = date('Ym');
-    $desen = "{$onek}-{$ym}-%";
-    $sorgu = $pdo->prepare('SELECT makbuz_no FROM tahsilatlar WHERE makbuz_no LIKE ? ORDER BY makbuz_no DESC LIMIT 50');
-    $sorgu->execute([$desen]);
+    // Sıra numarası tek satırlık sayaçtan atomik alınır; satır, işlem (transaction) bitene
+    // kadar kilitli kalır. Böylece aynı anda alınan iki tahsilat aynı numarayı üretemez.
+    $seri = $onek . '-' . date('Ym');
+    // Önce kilitsiz bakılır: olmayan satıra UPDATE, MySQL'de aralık kilidi (deadlock) yaratırdı.
+    $oku = $pdo->prepare('SELECT son_no FROM makbuz_sayaclari WHERE seri = ?');
+    $oku->execute([$seri]);
+    if ($oku->fetchColumn() !== false) {
+        $pdo->prepare('UPDATE makbuz_sayaclari SET son_no = son_no + 1 WHERE seri = ?')->execute([$seri]);
+    } else {
+        $pdo->prepare(
+            db_is_sqlite()
+                ? 'INSERT INTO makbuz_sayaclari (seri, son_no) VALUES (?, ?)
+                   ON CONFLICT (seri) DO UPDATE SET son_no = son_no + 1'
+                : 'INSERT INTO makbuz_sayaclari (seri, son_no) VALUES (?, ?)
+                   ON DUPLICATE KEY UPDATE son_no = son_no + 1'
+        )->execute([$seri, makbuz_son_sira($pdo, $seri) + 1]);
+    }
+
+    $oku->execute([$seri]);
+    return sprintf('%s-%04d', $seri, (int)$oku->fetchColumn());
+}
+
+/** Sayaç henüz yokken, o seride daha önce verilmiş en büyük sıra numarası. */
+function makbuz_son_sira(PDO $pdo, string $seri): int
+{
+    $sorgu = $pdo->prepare('SELECT makbuz_no FROM tahsilatlar WHERE makbuz_no LIKE ?');
+    $sorgu->execute([$seri . '-%']);
 
     $maxSira = 0;
     foreach ($sorgu->fetchAll(PDO::FETCH_COLUMN) as $mevcutNo) {
         if (preg_match('/-(\d+)$/', (string)$mevcutNo, $m)) {
-            $s = (int)$m[1];
-            if ($s > $maxSira) {
-                $maxSira = $s;
-            }
+            $maxSira = max($maxSira, (int)$m[1]);
         }
     }
-
-    $adaySira = $maxSira + 1;
-    $chk = $pdo->prepare('SELECT 1 FROM tahsilatlar WHERE makbuz_no = ? LIMIT 1');
-    for ($i = 0; $i < 25; $i++) {
-        $no = sprintf('%s-%s-%04d', $onek, $ym, $adaySira);
-        $chk->execute([$no]);
-        if (!$chk->fetchColumn()) {
-            return $no;
-        }
-        $adaySira++;
-    }
-
-    return sprintf('%s-%s-%s', $onek, $ym, strtoupper(substr(bin2hex(random_bytes(3)), 0, 6)));
+    return $maxSira;
 }
 
 function borc_satirini_yeniden_hesapla(PDO $pdo, int $borcId): array
@@ -90,6 +98,20 @@ function borc_satirini_yeniden_hesapla(PDO $pdo, int $borcId): array
     $borc['guncelleme_tarihi'] = $simdi;
 
     return $borc;
+}
+
+/**
+ * Aynı öğrenciye ait para işlemlerini sıraya sokar. Tüm işlemler önce öğrenciyi, sonra
+ * borç satırlarını kilitler; sıra her yerde aynı olduğu için karşılıklı kilitlenme oluşmaz.
+ */
+function ogrenci_satirini_kilitle(PDO $pdo, int $ogrenciId): void
+{
+    if (db_is_sqlite()) {
+        return;
+    }
+    $stmt = $pdo->prepare('SELECT id FROM ogrenciler WHERE id = ? FOR UPDATE');
+    $stmt->execute([$ogrenciId]);
+    $stmt->fetchAll();
 }
 
 function sablon_doldur(string $sablon, array $degiskenler): string
@@ -167,7 +189,7 @@ function tahsilat_kaydet(array $veri): array
             continue;
         }
         $borcId = (int)($k['borc_id'] ?? 0);
-        $tutarK = kurus_yap($k['tutar'] ?? 0);
+        $tutarK = kurus_yap(tutar_zorunlu($k['tutar'] ?? null, 'Tahsilat tutarı'));
         if ($borcId <= 0) {
             throw new InvalidArgumentException('Geçersiz borç satırı seçildi.', 400);
         }
@@ -181,6 +203,9 @@ function tahsilat_kaydet(array $veri): array
         throw new InvalidArgumentException('Tahsilat tutarı sıfırdan büyük olmalıdır.', 400);
     }
 
+    // Borç satırları her işlemde aynı sırayla kilitlensin (kilitlenme/deadlock önlemi)
+    ksort($birlesikKalemler);
+
     $aciklama = mb_substr(trim((string)($veri['aciklama'] ?? '')), 0, 255, 'UTF-8');
     $olusturanId = $kullanici ? (int)$kullanici['id'] : null;
     $simdi = db_now();
@@ -188,6 +213,7 @@ function tahsilat_kaydet(array $veri): array
     $forUpdate = db_is_sqlite() ? '' : ' FOR UPDATE';
     $pdo->beginTransaction();
     try {
+        ogrenci_satirini_kilitle($pdo, $ogrenciId);
         $borcStmt = $pdo->prepare(
             "SELECT * FROM ogrenci_aylik_borclar WHERE id = ? AND ogrenci_id = ? AND isletme_id = ? LIMIT 1{$forUpdate}"
         );
@@ -295,8 +321,26 @@ function tahsilat_iptal(int $tahsilatId, string $neden = ''): array
     $neden = mb_substr(trim($neden), 0, 255, 'UTF-8');
 
     $forUpdate = db_is_sqlite() ? '' : ' FOR UPDATE';
+    // Makbuz kalemleri kayıttan sonra değişmez; hangi borçların kilitleneceği önceden okunabilir
+    $kalStmt = $pdo->prepare('SELECT DISTINCT borc_id FROM tahsilat_kalemleri WHERE tahsilat_id = ? ORDER BY borc_id');
+    $kalStmt->execute([$tahsilatId]);
+    $borcIdleri = array_map('intval', $kalStmt->fetchAll(PDO::FETCH_COLUMN));
+
+    $ogrStmt = $pdo->prepare('SELECT ogrenci_id FROM tahsilatlar WHERE id = ? LIMIT 1');
+    $ogrStmt->execute([$tahsilatId]);
+    $ogrenciId = (int)$ogrStmt->fetchColumn();
+
     $pdo->beginTransaction();
     try {
+        // Önce öğrenci ve borç satırları kilitlenir: aynı aya ait eşzamanlı iptal ve tahsilatlar sıraya girer,
+        // ödenen toplamı her zaman diğer işlemin sonucunu görerek hesaplanır.
+        ogrenci_satirini_kilitle($pdo, $ogrenciId);
+        $kilitStmt = $pdo->prepare("SELECT id FROM ogrenci_aylik_borclar WHERE id = ?{$forUpdate}");
+        foreach ($borcIdleri as $borcId) {
+            $kilitStmt->execute([$borcId]);
+            $kilitStmt->fetchAll();
+        }
+
         $stmt = $pdo->prepare("SELECT * FROM tahsilatlar WHERE id = ? LIMIT 1{$forUpdate}");
         $stmt->execute([$tahsilatId]);
         $tahsilat = $stmt->fetch();
@@ -320,10 +364,8 @@ function tahsilat_iptal(int $tahsilatId, string $neden = ''): array
              WHERE id = ?'
         )->execute([$neden, db_now(), $iptalEdenId, $tahsilatId]);
 
-        $kalStmt = $pdo->prepare('SELECT DISTINCT borc_id FROM tahsilat_kalemleri WHERE tahsilat_id = ?');
-        $kalStmt->execute([$tahsilatId]);
-        foreach ($kalStmt->fetchAll(PDO::FETCH_COLUMN) as $borcId) {
-            borc_satirini_yeniden_hesapla($pdo, (int)$borcId);
+        foreach ($borcIdleri as $borcId) {
+            borc_satirini_yeniden_hesapla($pdo, $borcId);
         }
 
         $pdo->commit();
@@ -369,19 +411,13 @@ function borc_guncelle(int $borcId, array $veri): array
             throw new RuntimeException('Bu borç satırını düzenleme yetkiniz yok.', 403);
         }
 
-        $tutarK = array_key_exists('tutar', $veri) ? kurus_yap($veri['tutar']) : kurus_yap($borc['tutar']);
-        $indirimK = array_key_exists('indirim', $veri) ? kurus_yap($veri['indirim']) : kurus_yap($borc['indirim']);
+        $tutarK = array_key_exists('tutar', $veri) ? kurus_yap(tutar_zorunlu($veri['tutar'], 'Aylık tutar')) : kurus_yap($borc['tutar']);
+        $indirimK = array_key_exists('indirim', $veri) ? kurus_yap(tutar_zorunlu($veri['indirim'] === '' ? 0 : $veri['indirim'], 'İndirim tutarı')) : kurus_yap($borc['indirim']);
         $odenenK = max(0, kurus_yap($borc['odenen']));
         $aciklama = array_key_exists('aciklama', $veri)
             ? mb_substr(trim((string)($veri['aciklama'] ?? '')), 0, 255, 'UTF-8')
             : (string)$borc['aciklama'];
 
-        if ($tutarK < 0) {
-            throw new InvalidArgumentException('Aylık tutar negatif olamaz.', 400);
-        }
-        if ($indirimK < 0) {
-            throw new InvalidArgumentException('İndirim tutarı negatif olamaz.', 400);
-        }
         if ($indirimK > $tutarK) {
             throw new InvalidArgumentException('İndirim tutarı aylık borç tutarından büyük olamaz.', 400);
         }

@@ -138,11 +138,11 @@ require __DIR__ . '/includes/layout_ust.php';
                 <div class="grid-2">
                     <div class="form-group">
                         <label class="form-label" for="bd_tutar">Aylık Tutar</label>
-                        <input id="bd_tutar" type="number" step="0.01" min="0" inputmode="decimal" class="form-control tabular" required>
+                        <input id="bd_tutar" type="text" inputmode="decimal" class="form-control tabular" required>
                     </div>
                     <div class="form-group">
                         <label class="form-label" for="bd_indirim">İndirim Tutarı</label>
-                        <input id="bd_indirim" type="number" step="0.01" min="0" inputmode="decimal" class="form-control tabular" required>
+                        <input id="bd_indirim" type="text" inputmode="decimal" class="form-control tabular" required>
                     </div>
                 </div>
                 <div class="form-group">
@@ -409,8 +409,8 @@ $ekScript = <<<HTML
                 + (secilebilir && secili
                     ? '<div class="month-pay-row">'
                       + '<label for="payInp_' + b.id + '">Alınacak Tutar (' + ServisApp.esc(birim) + ')</label>'
-                      + '<input id="payInp_' + b.id + '" type="number" step="0.01" min="0.01" max="' + kalan.toFixed(2) + '" inputmode="decimal" '
-                      + 'class="form-control month-pay-input js-pay-inp" data-bid="' + b.id + '" value="' + Number(girilen).toFixed(2) + '">'
+                      + '<input id="payInp_' + b.id + '" type="text" inputmode="decimal" '
+                      + 'class="form-control month-pay-input js-pay-inp" data-bid="' + b.id + '" value="' + ServisApp.tutarYaz(girilen) + '">'
                       + '</div>'
                     : '')
                 + '</div>';
@@ -433,10 +433,21 @@ $ekScript = <<<HTML
                 var bid = parseInt(inp.getAttribute('data-bid'), 10);
                 var borc = borclar.find(function (x) { return x.id === bid; });
                 if (!borc) return;
-                var val = ServisApp.sayiyaCevir(inp.value);
+                var val = ServisApp.tutarCoz(inp.value);
                 if (val > Number(borc.kalan_tutar)) val = Number(borc.kalan_tutar);
-                secimler[bid] = Math.max(0, val);
+                secimler[bid] = val === null ? 0 : val;
                 guncelleAltBar();
+            });
+            // Kutudan çıkınca gerçekten kaydedilecek tutarı göster
+            inp.addEventListener('change', function () {
+                var bid = parseInt(inp.getAttribute('data-bid'), 10);
+                var borc = borclar.find(function (x) { return x.id === bid; });
+                var val = ServisApp.tutarCoz(inp.value);
+                if (!borc || val === null) return;
+                if (val > Number(borc.kalan_tutar)) {
+                    ServisApp.toast(borc.ay_adi + ' için tutar kalan borca düşürüldü.', 'warning');
+                }
+                inp.value = ServisApp.tutarYaz(secimler[bid]);
             });
         });
 
@@ -504,6 +515,10 @@ $ekScript = <<<HTML
             var tutar = Number(secimler[bid] || 0);
             if (tutar > 0) kalemler.push({ borc_id: parseInt(bid, 10), tutar: Math.round(tutar * 100) / 100 });
         });
+        if (kalemler.length !== Object.keys(secimler).length) {
+            ServisApp.toast('Seçili aylardan birinin tutarı boş veya hatalı. Örnek: 2500 veya 2.500,50', 'warning');
+            return;
+        }
         if (!kalemler.length) {
             ServisApp.toast('Lütfen en az bir ay seçin ve tutar girin.', 'warning');
             return;
@@ -562,8 +577,8 @@ $ekScript = <<<HTML
         if (!sheet) return;
         document.getElementById('borcSheetTitle').textContent = borc.ay_adi + ' — Borç Düzenle';
         document.getElementById('bd_borc_id').value = borc.id;
-        document.getElementById('bd_tutar').value = Number(borc.tutar).toFixed(2);
-        document.getElementById('bd_indirim').value = Number(borc.indirim).toFixed(2);
+        document.getElementById('bd_tutar').value = ServisApp.tutarYaz(borc.tutar);
+        document.getElementById('bd_indirim').value = ServisApp.tutarYaz(borc.indirim);
         document.getElementById('bd_durum').value = borc.durum === 'pasif' ? 'pasif' : 'bekliyor';
         document.getElementById('bd_aciklama').value = borc.aciklama || '';
         var odenen = Number(borc.odenen || 0);

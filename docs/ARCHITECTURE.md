@@ -26,7 +26,12 @@ Bu belge tüm ekip üyeleri (Backend, Mobil Arayüz, Super Admin Paneli, QA) ara
 - `olusturma_tarihi` DATETIME NOT NULL
 - `guncelleme_tarihi` DATETIME NOT NULL
 
+### `makbuz_sayaclari` (göç 003)
+- `seri` VARCHAR(40) PK (örn. `SRV-202612`)
+- `son_no` INT UNSIGNED NOT NULL — makbuz sırası bu satırdan atomik alınır
+
 ### `roller`
+Tüm işletmelerde ortaktır; yalnızca Süper Yönetici değiştirebilir.
 - `id` INT PK AUTO_INCREMENT
 - `kod` VARCHAR(50) UNIQUE NOT NULL
 - `ad` VARCHAR(100) NOT NULL

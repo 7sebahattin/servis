@@ -417,11 +417,28 @@ function goc_002_baslangic_tanimlari(PDO $pdo): void
     }
 }
 
+function goc_003_makbuz_sayaclari(PDO $pdo): void
+{
+    $pdo->exec(
+        db_is_sqlite()
+            ? 'CREATE TABLE IF NOT EXISTS makbuz_sayaclari (
+                seri TEXT PRIMARY KEY,
+                son_no INTEGER NOT NULL
+            )'
+            : 'CREATE TABLE IF NOT EXISTS `makbuz_sayaclari` (
+                `seri` VARCHAR(40) NOT NULL,
+                `son_no` INT UNSIGNED NOT NULL,
+                PRIMARY KEY (`seri`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_turkish_ci'
+    );
+}
+
 function goc_listesi(): array
 {
     return [
         '001_ilk_sema' => 'goc_001_ilk_sema',
         '002_baslangic_tanimlari' => 'goc_002_baslangic_tanimlari',
+        '003_makbuz_sayaclari' => 'goc_003_makbuz_sayaclari',
     ];
 }
 

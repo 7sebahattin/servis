@@ -18,7 +18,7 @@ $yetkiKullanici = yetki_var_mi('kullanici_yonet', $aktifKullanici);
 $yetkiIsletme = yetki_var_mi('isletme_yonet', $aktifKullanici);
 $yetkiDenetim = yetki_var_mi('denetim_gor', $aktifKullanici);
 $yetkiRolGor = $superAdmin || $yetkiKullanici;
-$yetkiRolYonet = $superAdmin || ($yetkiTanim && $yetkiKullanici);
+$yetkiRolYonet = $superAdmin;
 $erisimVar = $superAdmin || $yetkiTanim || $yetkiKullanici || $yetkiIsletme || $yetkiDenetim;
 
 $sayfaBaslik = 'Tanımlamalar & Yönetim';
@@ -826,7 +826,9 @@ require __DIR__ . '/includes/layout_ust.php';
     <section class="tab-panel <?= $aktifSekme === 'roller' ? 'active' : '' ?>" id="panel-roller" data-panel="roller">
         <div class="alert alert-info">
             <span>🛡️</span>
-            <div>Tüm roller ve granüler yetkiler veritabanından yönetilir. Yeni rol tanımlayıp dilediğiniz modül izinlerini tek tek açıp kapatabilirsiniz.</div>
+            <div><?= $yetkiRolYonet
+                ? 'Tüm roller ve granüler yetkiler veritabanından yönetilir. Yeni rol tanımlayıp dilediğiniz modül izinlerini tek tek açıp kapatabilirsiniz.'
+                : 'Roller tüm işletmelerde ortaktır ve yalnızca Süper Yönetici tarafından değiştirilir. Kullanıcılarınıza uygun rolü Kullanıcılar sekmesinden atayabilirsiniz.' ?></div>
         </div>
         <div class="row-between mb-2" style="flex-wrap:wrap;">
             <span class="text-sm text-muted fw-bold" id="rolOzetSayi">0 rol tanımlı</span>
@@ -887,7 +889,7 @@ require __DIR__ . '/includes/layout_ust.php';
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="ayar_aylik_ucret">Varsayılan Aylık Ücret</label>
-                            <input type="number" step="0.01" min="0" class="form-control tabular" id="ayar_aylik_ucret" name="varsayilan_aylik_ucret" placeholder="0.00">
+                            <input type="text" inputmode="decimal" class="form-control tabular" id="ayar_aylik_ucret" name="varsayilan_aylik_ucret" placeholder="0,00">
                         </div>
                         <div class="form-group">
                             <label class="form-label" for="ayar_para_birimi">Para Birimi Simgesi</label>
@@ -1848,7 +1850,7 @@ require __DIR__ . '/includes/layout_ust.php';
             html = `<div class="grid-2">
                 <div class="form-group">
                     <label class="form-label" for="td_ucret">Önerilen Aylık Ücret</label>
-                    <input type="number" step="0.01" min="0" class="form-control tabular" id="td_ucret" name="ucret" placeholder="Opsiyonel" value="${esc(d.ucret ?? '')}">
+                    <input type="text" inputmode="decimal" class="form-control tabular" id="td_ucret" name="ucret" placeholder="Opsiyonel" value="${esc(d.ucret === undefined || d.ucret === '' ? '' : ServisApp.tutarYaz(d.ucret))}">
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="td_aciklama">Açıklama / Duraklar</label>
@@ -2465,7 +2467,7 @@ require __DIR__ . '/includes/layout_ust.php';
         $('ayar_dekont_onek').value = a.dekont_onek || 'SRV';
         $('ayar_donem_bas').value = a.varsayilan_donem_baslangic || '';
         $('ayar_donem_bit').value = a.varsayilan_donem_bitis || '';
-        $('ayar_aylik_ucret').value = a.varsayilan_aylik_ucret || '0';
+        $('ayar_aylik_ucret').value = ServisApp.tutarYaz(a.varsayilan_aylik_ucret || 0);
         $('ayar_para_birimi').value = a.para_birimi || a.varsayilan_para_birimi || '₺';
         $('ayar_wa_dekont').value = a.whatsapp_dekont_sablon || '';
         $('ayar_wa_borc').value = a.whatsapp_borc_sablon || a.whatsapp_hatirlatma_sablon || '';

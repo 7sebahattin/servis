@@ -354,7 +354,7 @@ try {
                 $roller = rol_listele(false);
                 foreach ($roller as &$r) {
                     $r['atanabilir'] = ($super || (int)$r['tum_isletmeler'] !== 1) ? 1 : 0;
-                    $r['duzenlenebilir'] = ($super || ($yetkiTanim && $yetkiKullanici && (int)$r['sistem_rolu'] !== 1 && (int)$r['tum_isletmeler'] !== 1)) ? 1 : 0;
+                    $r['duzenlenebilir'] = $super ? 1 : 0;
                 }
                 unset($r);
                 $veri['roller'] = $roller;
@@ -504,35 +504,20 @@ try {
 
         case 'rol_kaydet':
             api_post_csrf_zorunlu($metot);
-            if (!$super && !($yetkiTanim && $yetkiKullanici)) {
-                json_yanit(false, 'Rol yönetimi için yetkiniz bulunmuyor.', [], 403);
+            if (!$super) {
+                json_yanit(false, 'Roller tüm işletmelerde ortaktır; yalnızca Süper Yönetici değiştirebilir.', [], 403);
             }
 
             $kaynak = api_istek_verisi();
             $id = (int)($kaynak['id'] ?? 0);
-
-            if ($id > 0) {
-                $mevcutRol = rol_getir($id);
-                if (!$mevcutRol) {
-                    throw new RuntimeException('Güncellenecek rol bulunamadı.', 404);
-                }
-                if (!$super && ((int)$mevcutRol['sistem_rolu'] === 1 || (int)$mevcutRol['tum_isletmeler'] === 1)) {
-                    throw new RuntimeException('Sistem rollerini veya tüm işletme yetkili rolleri yalnızca Süper Yönetici düzenleyebilir.', 403);
-                }
-            }
-
-            $tumIsletmelerIstegi = api_bool_coz($kaynak['tum_isletmeler'] ?? 0, false);
-            if (!$super && $tumIsletmelerIstegi === 1) {
-                throw new RuntimeException('Tüm işletmelere erişim yetkisi yalnızca Süper Yönetici tarafından verilebilir.', 403);
-            }
-            $kaynak['tum_isletmeler'] = $super ? $tumIsletmelerIstegi : 0;
+            $kaynak['tum_isletmeler'] = api_bool_coz($kaynak['tum_isletmeler'] ?? 0, false);
             $kaynak['aktif'] = api_bool_coz($kaynak['aktif'] ?? 1, true);
 
             $rolId = rol_kaydet($kaynak, $id > 0 ? $id : null);
             $roller = rol_listele(false);
             foreach ($roller as &$r) {
                 $r['atanabilir'] = ($super || (int)$r['tum_isletmeler'] !== 1) ? 1 : 0;
-                $r['duzenlenebilir'] = ($super || ($yetkiTanim && $yetkiKullanici && (int)$r['sistem_rolu'] !== 1 && (int)$r['tum_isletmeler'] !== 1)) ? 1 : 0;
+                $r['duzenlenebilir'] = $super ? 1 : 0;
             }
             unset($r);
 
@@ -692,6 +677,7 @@ try {
                         $isletmeId, $rolId, $kullaniciAdi, $adSoyad,
                         $telefon, $aktif, password_hash($sifre, PASSWORD_DEFAULT), $simdi, $id,
                     ]);
+                    oturum_sifre_izi_yaz($id);
                 } else {
                     $stmt = $pdo->prepare(
                         'UPDATE kullanicilar
@@ -776,6 +762,7 @@ try {
 
             db()->prepare('UPDATE kullanicilar SET sifre_hash = ?, guncelleme_tarihi = ? WHERE id = ?')
                 ->execute([password_hash($yeniSifre, PASSWORD_DEFAULT), db_now(), $id]);
+            oturum_sifre_izi_yaz($id);
 
             denetim_yaz(
                 'kullanici_sifre_sifirla',
@@ -914,7 +901,7 @@ try {
                 if (array_key_exists('ucret', $kaynak)) {
                     $ucretHam = trim((string)$kaynak['ucret']);
                     if ($ucretHam !== '') {
-                        $deger['ucret'] = max(0, sayi_parse($ucretHam));
+                        $deger['ucret'] = tutar_zorunlu($ucretHam, 'Önerilen aylık ücret');
                     } else {
                         unset($deger['ucret']);
                     }
@@ -1043,7 +1030,7 @@ try {
                 $deger = trim((string)$degerHam);
 
                 if ($anahtar === 'varsayilan_aylik_ucret') {
-                    $deger = $deger !== '' ? (string)max(0, sayi_parse($deger)) : '0';
+                    $deger = $deger !== '' ? (string)tutar_zorunlu($deger, 'Varsayılan aylık ücret') : '0';
                 } elseif ($anahtar === 'dekont_onek') {
                     $temizOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $deger) ?? '');
                     $deger = substr($temizOnek !== '' ? $temizOnek : 'SRV', 0, 16);

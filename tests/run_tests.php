@@ -295,6 +295,7 @@ function cli_oturum_ayarla(int $kullaniciId, ?int $seciliIsletmeId = null): void
 {
     oturum_baslat();
     $_SESSION['kullanici_id'] = $kullaniciId;
+    oturum_sifre_izi_yaz($kullaniciId);
     if ($seciliIsletmeId !== null && $seciliIsletmeId > 0) {
         $_SESSION['secili_isletme_id'] = $seciliIsletmeId;
     } else {
@@ -314,13 +315,13 @@ try {
     assert_true(kurulum_gerekli_mi(), 'Başlangıçta kurulum gerekli (sıfır kullanıcı)');
 
     $goc1 = goc_calistir();
-    assert_same(['001_ilk_sema', '002_baslangic_tanimlari'], $goc1['uygulanan'], 'İlk göçte 001 ve 002 uygulandı');
+    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari'], $goc1['uygulanan'], 'İlk göçte tüm sürümler uygulandı');
     assert_same([], $goc1['hatalar'], 'İlk göç hatasız tamamlandı');
     assert_true(!goc_gerekli_mi(), 'Göç sonrası goc_gerekli_mi() false döner');
 
     $goc2 = goc_calistir();
     assert_same([], $goc2['uygulanan'], 'İkinci goc_calistir() çağrısında yeni göç uygulanmadı (idempotent)');
-    assert_same(['001_ilk_sema', '002_baslangic_tanimlari'], $goc2['atlanan'], 'İkinci çağrıda iki göç de atlandı');
+    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari'], $goc2['atlanan'], 'İkinci çağrıda tüm göçler atlandı');
 
     $pdo = db();
     $beklenenTablolar = [
@@ -999,6 +1000,85 @@ try {
     assert_same('[GİZLİ]', $maskeliKayit['detay']['sifre'] ?? '', 'Denetim günlüğü sifre alanını [GİZLİ] olarak maskeledi');
     assert_same('[GİZLİ]', $maskeliKayit['detay']['csrf_token'] ?? '', 'Denetim günlüğü csrf_token alanını [GİZLİ] olarak maskeledi');
     assert_same('gorunur_deger', $maskeliKayit['detay']['normal'] ?? '', 'Denetim günlüğü normal alanları korudu');
+
+
+    // =========================================================================
+    // 11. TUTAR GİRİŞİ, MAKBUZ SAYACI, ORTAK ROLLER VE OTURUM GEÇERSİZLEŞTİRME
+    // =========================================================================
+    test_etiket('11. Tutar Girişi, Makbuz Sayacı, Ortak Roller ve Oturum Geçersizleştirme');
+
+    foreach ([
+        ['2500', 2500.0], ['2.500', 2500.0], ['2500,5', 2500.5], ['2500.50', 2500.5],
+        ['2.500,50', 2500.5], ['2,500.50', 2500.5], ['1.250.000', 1250000.0], ['₺ 2.500 TL', 2500.0],
+        ['0', 0.0], ['0,50', 0.5], [1500, 1500.0], ['', null], ['abc', null], ['12abc', null],
+        ['1.2.3', null], ['2.5000', null], ['0.500', null], ['1e5', null], [null, null], [[], null],
+    ] as [$girdi, $beklenen]) {
+        assert_same($beklenen, tutar_coz($girdi), 'tutar_coz(' . json_encode($girdi, JSON_UNESCAPED_UNICODE) . ')');
+    }
+
+    cli_oturum_ayarla($superAdminId);
+    $t11 = [
+        'isletme_id' => $isletmeCId, 'ad_soyad' => 'Tutar Testi',
+        'donem_baslangic' => '2026-09-01', 'donem_bitis' => '2026-10-31',
+    ];
+    foreach (['', 'abc', null, '-5', '99999999999'] as $hatali) {
+        assert_throws(static function () use ($t11, $hatali): void {
+            ogrenci_kaydet($t11 + ['aylik_ucret' => $hatali]);
+        }, InvalidArgumentException::class, 'Hatalı aylık ücret reddedildi: ' . json_encode($hatali), 400);
+    }
+    assert_throws(static function () use ($t11): void {
+        ogrenci_kaydet($t11);
+    }, InvalidArgumentException::class, 'Ücret hiç gönderilmezse yeni kayıt reddedildi', 400);
+
+    $t11Id = ogrenci_kaydet($t11 + ['aylik_ucret' => '2.500']);
+    $t11Ogr = ogrenci_getir($t11Id);
+    assert_kurus(5000, $t11Ogr['kalan_borc'], '"2.500" ücret 2 ay için 5.000,00 TL borç üretti');
+
+    $t11Borc = (int)$t11Ogr['borclar'][0]['id'];
+    $t11Ode = static fn(mixed $tutar): array => tahsilat_kaydet([
+        'ogrenci_id' => $t11Id, 'odeme_tarihi' => db_today(),
+        'kalemler' => [['borc_id' => $t11Borc, 'tutar' => $tutar]],
+    ]);
+    assert_throws(static function () use ($t11Ode): void {
+        $t11Ode('abc');
+    }, InvalidArgumentException::class, 'Anlaşılmayan tahsilat tutarı reddedildi', 400);
+    $m1 = $t11Ode('1.000');
+    assert_kurus(1000, $m1['toplam_tutar'], '"1.000" tahsilat 1.000,00 TL kaydedildi');
+    $sira = static fn(string $no): int => (int)substr($no, strrpos($no, '-') + 1);
+    $m2 = $t11Ode(10);
+    assert_same($sira($m1['makbuz_no']) + 1, $sira($m2['makbuz_no']), 'Makbuz numarası sırayla arttı');
+
+    // Sayaç yokken mevcut en büyük numaradan devam eder; 9999 sonrasında da çalışır
+    $seri = substr($m2['makbuz_no'], 0, (int)strrpos($m2['makbuz_no'], '-'));
+    $pdo->prepare('UPDATE tahsilatlar SET makbuz_no = ? WHERE id = ?')->execute([$seri . '-10000', $m2['id']]);
+    $pdo->exec('DELETE FROM makbuz_sayaclari');
+    $m3 = $t11Ode(10);
+    assert_same($seri . '-10001', $m3['makbuz_no'], 'Sayaç mevcut en büyük makbuzdan devam etti (10000 -> 10001)');
+
+    foreach ([$m1, $m2, $m3] as $m) {
+        tahsilat_iptal((int)$m['id'], 'test');
+    }
+    assert_kurus(5000, ogrenci_getir($t11Id)['kalan_borc'], 'Tüm makbuzlar iptal edilince borç tam geri döndü');
+
+    // İşletme yöneticisi ortak rolleri değiştiremez
+    foreach (['sofor', 'muhasebe'] as $kod) {
+        assert_same(403, http_istek($baseUrl, 'api/tanimlamalar.php?islem=rol_kaydet', 'POST', [
+            'id' => $rolHarita[$kod], 'ad' => 'Ele Geçirildi', 'aktif' => 0, 'yetkiler' => [],
+        ], $yonBCookie, ['X-CSRF-Token: ' . $yonBCsrf], true)['status'], "İşletme yöneticisi ortak '{$kod}' rolünü değiştiremez (403)");
+    }
+    assert_same(403, http_istek($baseUrl, 'api/tanimlamalar.php?islem=rol_kaydet', 'POST', [
+        'ad' => 'Yeni Ortak Rol', 'yetkiler' => [],
+    ], $yonBCookie, ['X-CSRF-Token: ' . $yonBCsrf], true)['status'], 'İşletme yöneticisi yeni ortak rol ekleyemez (403)');
+
+    // Şifre değişince hesabın açık oturumları kapanır
+    assert_same(200, http_istek($baseUrl, 'api/ogrenciler.php?islem=liste', 'GET', null, $yonBCookie)['status'], 'Şifre değişmeden önce oturum açık');
+    $pdo->prepare('UPDATE kullanicilar SET sifre_hash = ? WHERE id = ?')
+        ->execute([password_hash('YeniSifre123', PASSWORD_DEFAULT), $yonBId]);
+    assert_same(401, http_istek($baseUrl, 'api/ogrenciler.php?islem=liste', 'GET', null, $yonBCookie)['status'], 'Şifre değişince eski oturum kapandı (401)');
+    cli_oturum_ayarla($yonBId);
+    assert_same(true, sifre_degistir($yonBId, 'YeniSifre123', 'DahaYeni123')['ok'], 'Kullanıcı kendi şifresini değiştirdi');
+    assert_same($yonBId, aktif_kullanici(true)['id'] ?? null, 'Şifresini değiştiren kişinin kendi oturumu açık kaldı');
+    assert_true(!array_key_exists('sifre_hash', aktif_kullanici()), 'Şifre hash bilgisi kullanıcı verisinde taşınmıyor');
 
 } catch (Throwable $e) {
     $testSayac['toplam']++;

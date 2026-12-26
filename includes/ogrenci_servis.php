@@ -68,7 +68,9 @@ function ogrenci_aylik_borclari_senkronize_et(int $ogrenciId, bool $ucretDegisti
         throw new InvalidArgumentException('Geçerli bir dönem başlangıç ve bitiş tarihi aralığı belirtilmelidir.', 400);
     }
 
-    $mevcutStmt = $pdo->prepare('SELECT * FROM ogrenci_aylik_borclar WHERE ogrenci_id = ?');
+    // Aynı anda alınan bir ödemenin üzerine yazmamak için borç satırlarını kilitle
+    $forUpdate = db_is_sqlite() ? '' : ' FOR UPDATE';
+    $mevcutStmt = $pdo->prepare("SELECT * FROM ogrenci_aylik_borclar WHERE ogrenci_id = ? ORDER BY id{$forUpdate}");
     $mevcutStmt->execute([$ogrenciId]);
     $mevcutlar = [];
     foreach ($mevcutStmt->fetchAll() as $satir) {
@@ -632,11 +634,8 @@ function ogrenci_kaydet(array $veri, ?int $id = null): int
     }
 
     $aylikUcret = array_key_exists('aylik_ucret', $veri)
-        ? sayi_parse($veri['aylik_ucret'])
-        : ($mevcut ? sayi_parse($mevcut['aylik_ucret']) : 0.0);
-    if ($aylikUcret < 0) {
-        throw new InvalidArgumentException('Aylık ücret negatif olamaz.', 400);
-    }
+        ? tutar_zorunlu($veri['aylik_ucret'], 'Aylık ücret')
+        : ($mevcut ? sayi_parse($mevcut['aylik_ucret']) : tutar_zorunlu(null, 'Aylık ücret'));
 
     $varsayilanBas = ayar_getir('varsayilan_donem_baslangic', '2026-09-01');
     $varsayilanBit = ayar_getir('varsayilan_donem_bitis', '2027-06-30');

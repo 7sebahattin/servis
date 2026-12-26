@@ -81,6 +81,62 @@ function sayi_parse(mixed $deger): float
     return round((float)$s, 2);
 }
 
+/**
+ * Kullanıcının yazdığı para tutarını Türkçe biçime göre çözer.
+ * "2500", "2500,50", "2500.50", "2.500", "2.500,50" ve "2,500.50" kabul edilir;
+ * boş, belirsiz veya sayı olmayan girişte null döner (sessizce 0 kabul edilmez).
+ *
+ * Not: Veritabanından okunan değerler için sayi_parse() kullanılır.
+ */
+function tutar_coz(mixed $deger): ?float
+{
+    if (is_int($deger) || is_float($deger)) {
+        return is_finite((float)$deger) ? round((float)$deger, 2) : null;
+    }
+    if (!is_string($deger)) {
+        return null;
+    }
+
+    $s = preg_replace('/₺|TL|[\s\x{00A0}]/iu', '', $deger) ?? '';
+    $eksi = str_starts_with($s, '-');
+    if ($eksi) {
+        $s = substr($s, 1);
+    }
+
+    if (preg_match('/^[1-9]\d{0,2}(\.\d{3})+(,\d{1,2})?$/', $s)) {
+        // 2.500 / 1.250.000,50
+        $s = str_replace(',', '.', str_replace('.', '', $s));
+    } elseif (preg_match('/^[1-9]\d{0,2}(,\d{3})+(\.\d{1,2})?$/', $s)) {
+        // 2,500 / 1,250,000.50
+        $s = str_replace(',', '', $s);
+    } elseif (preg_match('/^\d+([.,]\d{1,2})?$/', $s)) {
+        // 2500 / 2500,50 / 2500.50
+        $s = str_replace(',', '.', $s);
+    } else {
+        return null;
+    }
+
+    return round((float)$s, 2) * ($eksi ? -1 : 1);
+}
+
+function tutar_zorunlu(mixed $deger, string $alan): float
+{
+    if ($deger === null || (is_string($deger) && trim($deger) === '')) {
+        throw new InvalidArgumentException($alan . ' boş bırakılamaz.', 400);
+    }
+    $tutar = tutar_coz($deger);
+    if ($tutar === null) {
+        throw new InvalidArgumentException($alan . ' anlaşılamadı. Örnek: 2500 veya 2.500,50', 400);
+    }
+    if ($tutar < 0) {
+        throw new InvalidArgumentException($alan . ' negatif olamaz.', 400);
+    }
+    if ($tutar > 9999999.99) {
+        throw new InvalidArgumentException($alan . ' çok yüksek (en fazla 9.999.999,99).', 400);
+    }
+    return $tutar;
+}
+
 function kurus_yap(float|int|string $tutar): int
 {
     return (int)round(sayi_parse($tutar) * 100);

@@ -284,7 +284,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </main>
 
 <?php require __DIR__ . '/includes/pwa_modal.php'; ?>
-<script src="assets/js/app.js?v=2"></script>
+<script src="assets/js/app.js?v=3"></script>
 <script>
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
