@@ -339,8 +339,8 @@ $ekScript = <<<HTML
             durBtn.addEventListener('click', async function () {
                 var hedefAktif = d.aktif ? 0 : 1;
                 var onayMetin = hedefAktif === 0
-                    ? d.ad_soyad + ' isimli öğrenciyi pasife almak istiyor musunuz?'
-                    : d.ad_soyad + ' isimli öğrenciyi tekrar aktif yapmak istiyor musunuz?';
+                    ? d.ad_soyad + ' isimli öğrenci pasife alınsın mı?\\n\\nGelecek ayların ödenmemiş borcu kapanır. Bu aya kadar olan borç kalır.'
+                    : d.ad_soyad + ' isimli öğrenci tekrar aktif yapılsın mı?\\n\\nPasife alınırken kapanan aylar yeniden borçlandırılır.';
                 if (!confirm(onayMetin)) return;
                 try {
                     var res = await ServisApp.api('api/ogrenciler.php', {

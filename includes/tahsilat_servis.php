@@ -451,14 +451,26 @@ function borc_guncelle(int $borcId, array $veri): array
 
         $yeniDurum = borc_durum_hesapla($tutarK, $indirimK, $odenenK, $hedefDurum);
 
+        // Kullanıcının elle kapattığı ay, öğrenci yeniden aktif olunca kendiliğinden açılmaz
+        $otoPasif = $yeniDurum === 'pasif' && (string)$borc['durum'] === 'pasif' ? (int)$borc['oto_pasif'] : 0;
+        // Tutar elle değiştirildiyse ücret değişikliğinden korunur; öğrenci ücretine eşitse özel sayılmaz
+        $ozelTutar = (int)$borc['ozel_tutar'];
+        if ($tutarK !== kurus_yap($borc['tutar'])) {
+            $ucretStmt = $pdo->prepare('SELECT aylik_ucret FROM ogrenciler WHERE id = ?');
+            $ucretStmt->execute([(int)$borc['ogrenci_id']]);
+            $ozelTutar = $tutarK !== kurus_yap((string)$ucretStmt->fetchColumn()) ? 1 : 0;
+        }
+
         $pdo->prepare(
             'UPDATE ogrenci_aylik_borclar
-             SET tutar = ?, indirim = ?, durum = ?, aciklama = ?, guncelleme_tarihi = ?
+             SET tutar = ?, indirim = ?, durum = ?, oto_pasif = ?, ozel_tutar = ?, aciklama = ?, guncelleme_tarihi = ?
              WHERE id = ?'
         )->execute([
             kurus_dan_tl($tutarK),
             kurus_dan_tl($indirimK),
             $yeniDurum,
+            $otoPasif,
+            $ozelTutar,
             $aciklama,
             db_now(),
             $borcId,

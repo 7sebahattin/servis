@@ -7,7 +7,7 @@ declare(strict_types=1);
  * GET  ?islem=detay&id=...
  * POST islem=kaydet         (yeni / güncelle, CSRF zorunlu)
  * POST islem=sil            (id, CSRF zorunlu)
- * POST islem=durum_degistir (id, aktif, pasif_aylar_da_pasif?, CSRF zorunlu)
+ * POST islem=durum_degistir (id, aktif, CSRF zorunlu)
  */
 
 define('SERVIS_API', true);
@@ -79,11 +79,11 @@ try {
 
             $json = istek_json();
             $kaynak = !empty($json) ? $json : $_POST;
-            $kayitId = ogrenci_kaydet($kaynak, $id > 0 ? $id : null);
+            $kayitId = ogrenci_kaydet($kaynak, $id > 0 ? $id : null, $senkron);
             $detay = ogrenci_getir($kayitId) ?? ['id' => $kayitId];
 
             $mesaj = $id > 0
-                ? 'Öğrenci bilgileri güncellendi ve aylık borçlar senkronize edildi.'
+                ? 'Öğrenci bilgileri güncellendi.' . ogrenci_senkron_metni($senkron)
                 : 'Öğrenci kaydedildi ve aylık borç planı oluşturuldu.';
             json_yanit(true, $mesaj, $detay);
 
@@ -100,12 +100,11 @@ try {
             }
             $aktifHam = istek_param('aktif', 0);
             $aktif = in_array(strtolower((string)$aktifHam), ['1', 'true', 'aktif', 'yes', 'on'], true);
-            $pasifAylar = in_array(strtolower((string)istek_param('pasif_aylar_da_pasif', '0')), ['1', 'true', 'yes'], true);
 
-            $guncel = ogrenci_durum_degistir($id, $aktif, $pasifAylar);
+            $guncel = ogrenci_durum_degistir($id, $aktif, $senkron);
             json_yanit(
                 true,
-                $aktif ? 'Öğrenci aktif duruma getirildi.' : 'Öğrenci pasif duruma alındı.',
+                ($aktif ? 'Öğrenci aktif duruma getirildi.' : 'Öğrenci pasif duruma alındı.') . ogrenci_senkron_metni($senkron),
                 $guncel
             );
 

@@ -315,13 +315,13 @@ try {
     assert_true(kurulum_gerekli_mi(), 'Başlangıçta kurulum gerekli (sıfır kullanıcı)');
 
     $goc1 = goc_calistir();
-    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari'], $goc1['uygulanan'], 'İlk göçte tüm sürümler uygulandı');
+    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari', '004_borc_isaretleri'], $goc1['uygulanan'], 'İlk göçte tüm sürümler uygulandı');
     assert_same([], $goc1['hatalar'], 'İlk göç hatasız tamamlandı');
     assert_true(!goc_gerekli_mi(), 'Göç sonrası goc_gerekli_mi() false döner');
 
     $goc2 = goc_calistir();
     assert_same([], $goc2['uygulanan'], 'İkinci goc_calistir() çağrısında yeni göç uygulanmadı (idempotent)');
-    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari'], $goc2['atlanan'], 'İkinci çağrıda tüm göçler atlandı');
+    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari', '004_borc_isaretleri'], $goc2['atlanan'], 'İkinci çağrıda tüm göçler atlandı');
 
     $pdo = db();
     $beklenenTablolar = [
@@ -1127,11 +1127,14 @@ try {
     $zam = $vkOgr('VK Zam', 2000, '2020-01-01', '2020-03-31');
     borc_guncelle((int)ogrenci_getir($zam)['borclar'][1]['id'], ['tutar' => 1500]);
     $pdo->exec("UPDATE ogrenci_aylik_borclar SET olusturma_tarihi = '2020-01-01 00:00:00' WHERE ogrenci_id = {$zam}");
-    ogrenci_kaydet(['aylik_ucret' => 3000], $zam);
+    // 1. aşama öncesi davranışı taklit et: ücret değişikliği tüm ayları ezmiş, günlükte başlangıç ayı yok
+    $pdo->exec("UPDATE ogrenci_aylik_borclar SET tutar = 3000, ozel_tutar = 0 WHERE ogrenci_id = {$zam}");
+    $pdo->exec("UPDATE ogrenciler SET aylik_ucret = 3000 WHERE id = {$zam}");
+    denetim_yaz('ogrenci_guncelle', 'ogrenciler', $zam, ['ad_soyad' => 'VK Zam', 'aylik_ucret' => 3000]);
 
     $uzat = $vkOgr('VK Uzat', 1000, '2026-09-01', '2026-10-31');
-    ogrenci_kaydet(['aktif' => 0, 'donem_bitis' => '2026-11-30'], $uzat);
-    ogrenci_kaydet(['aktif' => 1], $uzat);
+    ogrenci_kaydet(['donem_bitis' => '2026-11-30'], $uzat);
+    $pdo->exec("UPDATE ogrenci_aylik_borclar SET durum = 'pasif' WHERE ogrenci_id = {$uzat} AND donem_ay = '2026-11'");
     borc_guncelle((int)ogrenci_getir($uzat)['borclar'][0]['id'], ['durum' => 'pasif']);
 
     cli_oturum_ayarla($yonBId);
@@ -1165,6 +1168,78 @@ try {
     http_giris_yap($baseUrl, $vkCookie, 'yonetici_b', 'DahaYeni123');
     $yasak = http_istek($baseUrl, 'veri_kontrol.php', 'GET', null, $vkCookie);
     assert_true($yasak['status'] === 403 && !str_contains($yasak['body'], 'VK Bozuk'), 'İşletme yöneticisi veri kontrol sayfasını açamaz (403)');
+
+
+    // =========================================================================
+    // 13. BORÇ KURALLARI: PASİFE ALMA VE ÜCRET DEĞİŞİKLİĞİ
+    // =========================================================================
+    test_etiket('13. Borç Kuralları — Pasife Alma ve Ücret Değişikliği');
+    cli_oturum_ayarla($superAdminId);
+
+    // Testler hangi ay çalışırsa çalışsın geçerli: dönem = 2 ay önce .. 3 ay sonra (6 ay)
+    $ayFark = static fn(int $n): string => (new DateTimeImmutable('first day of this month'))->modify("{$n} month")->format('Y-m');
+    $bkOgr = static fn(string $ad, mixed $ucret = 1000): int => ogrenci_kaydet([
+        'isletme_id' => $isletmeCId, 'ad_soyad' => $ad, 'aylik_ucret' => $ucret,
+        'donem_baslangic' => $ayFark(-2) . '-01', 'donem_bitis' => $ayFark(3) . '-28',
+    ]);
+    $bkAy = static function (int $id, int $fark) use ($ayFark): array {
+        foreach (ogrenci_getir($id)['borclar'] as $b) {
+            if ($b['donem_ay'] === $ayFark($fark)) {
+                return $b;
+            }
+        }
+        return [];
+    };
+    $bkTutarlar = static fn(int $id): array => array_map(static fn(array $b): float => (float)$b['tutar'], ogrenci_getir($id)['borclar']);
+
+    // Pasife alma
+    $bk1 = $bkOgr('BK Pasif');
+    borc_guncelle((int)$bkAy($bk1, 1)['id'], ['durum' => 'pasif']);
+    tahsilat_kaydet(['ogrenci_id' => $bk1, 'odeme_tarihi' => db_today(), 'kalemler' => [['borc_id' => (int)$bkAy($bk1, 2)['id'], 'tutar' => 400]]]);
+    $d = ogrenci_durum_degistir($bk1, false, $bkSenkron);
+    assert_same([$ayFark(3)], $bkSenkron['kapatilan_aylar'], 'Pasife almada yalnızca ödemesiz gelecek ay kapandı');
+    assert_kurus(3600, $d['kalan_borc'], 'Geçmiş ve bu ayın borcu ile ödeme alınmış ayın kalanı korundu (3.000 + 600)');
+    $d = ogrenci_durum_degistir($bk1, true, $bkSenkron);
+    assert_same([$ayFark(3)], $bkSenkron['acilan_aylar'], 'Yeniden aktif olunca sistemin kapattığı ay açıldı');
+    assert_same('pasif', $bkAy($bk1, 1)['durum'], 'Elle pasif yapılan ay kapalı kaldı');
+    assert_kurus(4600, $d['kalan_borc'], 'Yeniden aktif öğrencinin borcu eski hâline döndü');
+
+    // Formdan pasife alma + pasifken dönem uzatma + aktif yapma
+    $bk2 = $bkOgr('BK Form');
+    ogrenci_kaydet(['aktif' => 0], $bk2, $bkSenkron);
+    assert_same(3, count($bkSenkron['kapatilan_aylar']), 'Formdan pasife almada da 3 gelecek ay kapandı');
+    ogrenci_kaydet(['donem_bitis' => $ayFark(5) . '-28', 'aylik_ucret' => 1200, 'ucret_gecerli_ay' => $ayFark(1)], $bk2);
+    assert_kurus(3000, ogrenci_getir($bk2)['kalan_borc'], 'Pasifken uzatılan dönem borç eklemedi');
+    $d = ogrenci_kaydet(['aktif' => 1], $bk2, $bkSenkron);
+    $d = ogrenci_getir($bk2);
+    assert_same(8, $d['toplam_ay_sayisi'], 'Aktif olunca uzatılan aylar dahil 8 ay borçlandı');
+    assert_kurus(3 * 1000 + 5 * 1200, $d['kalan_borc'], 'Pasifken değişen ücret açılan aylara yansıdı');
+
+    // Ücret değişikliği
+    $bk3 = $bkOgr('BK Ücret');
+    borc_guncelle((int)$bkAy($bk3, 2)['id'], ['tutar' => 700]);
+    tahsilat_kaydet(['ogrenci_id' => $bk3, 'odeme_tarihi' => db_today(), 'kalemler' => [['borc_id' => (int)$bkAy($bk3, 1)['id'], 'tutar' => 10]]]);
+    ogrenci_kaydet(['aylik_ucret' => 1500], $bk3);
+    assert_same([1000.0, 1000.0, 1500.0, 1000.0, 700.0, 1500.0], $bkTutarlar($bk3), 'Varsayılan: yeni ücret bu aydan başladı; geçmiş, ödemeli ve özel aylar korundu');
+    ogrenci_kaydet(['aylik_ucret' => 1800, 'ucret_gecerli_ay' => $ayFark(-1)], $bk3);
+    assert_same([1000.0, 1800.0, 1800.0, 1000.0, 700.0, 1800.0], $bkTutarlar($bk3), 'Seçilen geçmiş aydan itibaren uygulandı');
+    ogrenci_kaydet(['ad_soyad' => 'BK Ücret 2', 'ucret_gecerli_ay' => $ayFark(-2)], $bk3);
+    assert_same([1000.0, 1800.0, 1800.0, 1000.0, 700.0, 1800.0], $bkTutarlar($bk3), 'Ücret değişmeyince hiçbir ay değişmedi');
+    borc_guncelle((int)$bkAy($bk3, 2)['id'], ['tutar' => 1800]);
+    ogrenci_kaydet(['aylik_ucret' => 2000, 'ucret_gecerli_ay' => $ayFark(2)], $bk3);
+    assert_same([1000.0, 1800.0, 1800.0, 1000.0, 2000.0, 2000.0], $bkTutarlar($bk3), 'Öğrenci ücretine geri çekilen ay artık özel sayılmadı');
+    assert_throws(static function () use ($bk3): void {
+        ogrenci_kaydet(['aylik_ucret' => 2100, 'ucret_gecerli_ay' => '2026-13'], $bk3);
+    }, InvalidArgumentException::class, 'Geçersiz başlangıç ayı reddedildi', 400);
+    assert_same([], array_filter($vk()['ucret_degisikligi'], static fn(array $s): bool => str_starts_with($s[1], 'BK')), 'Bilinçli ücret değişikliği veri kontrolünde uyarı üretmedi');
+
+    // Göç 004: eski kayıtlardaki farklı tutarlar özel sayılır
+    $pdo->exec('UPDATE ogrenci_aylik_borclar SET ozel_tutar = 0');
+    $pdo->exec('ALTER TABLE ogrenci_aylik_borclar DROP COLUMN ozel_tutar');
+    goc_004_borc_isaretleri($pdo);
+    goc_004_borc_isaretleri($pdo);
+    ogrenci_kaydet(['aylik_ucret' => 2500, 'ucret_gecerli_ay' => $ayFark(-2)], $bk3);
+    assert_same([1000.0, 1800.0, 1800.0, 1000.0, 2500.0, 2500.0], $bkTutarlar($bk3), 'Göç öncesi farklı tutarlı aylar korundu');
 
 } catch (Throwable $e) {
     $testSayac['toplam']++;

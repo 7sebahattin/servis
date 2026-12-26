@@ -433,12 +433,60 @@ function goc_003_makbuz_sayaclari(PDO $pdo): void
     );
 }
 
+/** Sütun yoksa ekler; yeni eklendiyse true döner. */
+function goc_sutun_ekle(PDO $pdo, string $tablo, string $sutun, string $sqliteTip, string $mysqlTip): bool
+{
+    if (db_is_sqlite()) {
+        $mevcut = array_column($pdo->query("PRAGMA table_info({$tablo})")->fetchAll(), 'name');
+        if (in_array($sutun, $mevcut, true)) {
+            return false;
+        }
+        $pdo->exec("ALTER TABLE {$tablo} ADD COLUMN {$sutun} {$sqliteTip}");
+        return true;
+    }
+
+    $chk = $pdo->prepare(
+        'SELECT COUNT(*) FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+    );
+    $chk->execute([$tablo, $sutun]);
+    if ((int)$chk->fetchColumn() > 0) {
+        return false;
+    }
+    try {
+        $pdo->exec("ALTER TABLE `{$tablo}` ADD COLUMN `{$sutun}` {$mysqlTip}");
+    } catch (PDOException $e) {
+        if ((int)($e->errorInfo[1] ?? 0) === 1060) {
+            return false; // Aynı anda gelen başka bir istek sütunu eklemiş
+        }
+        throw $e;
+    }
+    return true;
+}
+
+/**
+ * oto_pasif : ayı sistem kapattı (öğrenci pasife alındı / dönem dışı kaldı); öğrenci aktif olunca açılır.
+ * ozel_tutar: ayın tutarı elle girildi; öğrenci ücreti değişince korunur.
+ */
+function goc_004_borc_isaretleri(PDO $pdo): void
+{
+    goc_sutun_ekle($pdo, 'ogrenci_aylik_borclar', 'oto_pasif', 'INTEGER NOT NULL DEFAULT 0', 'TINYINT(1) NOT NULL DEFAULT 0');
+    if (goc_sutun_ekle($pdo, 'ogrenci_aylik_borclar', 'ozel_tutar', 'INTEGER NOT NULL DEFAULT 0', 'TINYINT(1) NOT NULL DEFAULT 0')) {
+        // Mevcut kayıtlarda öğrencinin ücretinden farklı aylar özel tutar sayılır ve korunur
+        $pdo->exec(
+            'UPDATE ogrenci_aylik_borclar SET ozel_tutar = 1
+             WHERE tutar <> (SELECT o.aylik_ucret FROM ogrenciler o WHERE o.id = ogrenci_aylik_borclar.ogrenci_id)'
+        );
+    }
+}
+
 function goc_listesi(): array
 {
     return [
         '001_ilk_sema' => 'goc_001_ilk_sema',
         '002_baslangic_tanimlari' => 'goc_002_baslangic_tanimlari',
         '003_makbuz_sayaclari' => 'goc_003_makbuz_sayaclari',
+        '004_borc_isaretleri' => 'goc_004_borc_isaretleri',
     ];
 }
 

@@ -113,6 +113,8 @@ Tüm işletmelerde ortaktır; yalnızca Süper Yönetici değiştirebilir.
 - `odenen` DECIMAL(10,2) NOT NULL DEFAULT 0
 - `durum` VARCHAR(20) NOT NULL DEFAULT 'bekliyor' (`bekliyor`, `kismi`, `odendi`, `pasif`)
 - `aciklama` VARCHAR(255) DEFAULT ''
+- `oto_pasif` TINYINT(1) DEFAULT 0 (göç 004) — ayı sistem kapattı; öğrenci aktif olunca açılır
+- `ozel_tutar` TINYINT(1) DEFAULT 0 (göç 004) — tutar elle girildi; ücret değişikliğinden etkilenmez
 - `olusturma_tarihi` DATETIME NOT NULL
 - `guncelleme_tarihi` DATETIME NOT NULL
 - UNIQUE (`ogrenci_id`, `donem_ay`)

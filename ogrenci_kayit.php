@@ -148,6 +148,14 @@ require __DIR__ . '/includes/layout_ust.php';
                     </div>
                 </div>
 
+                <?php if ($duzenlemeModu): ?>
+                    <div id="ucretAyKutu" class="form-group" style="display:none;">
+                        <label class="form-label" for="ucret_gecerli_ay">Yeni Ücret Hangi Aydan Başlasın?</label>
+                        <select id="ucret_gecerli_ay" class="form-control" data-bu-ay="<?= e(date('Y-m')) ?>"></select>
+                        <div class="form-hint">Önceki aylar, tutarı elle girilmiş aylar ve ödeme alınmış aylar değişmez.</div>
+                    </div>
+                <?php endif; ?>
+
                 <?php if (!empty($donemSablonlari)): ?>
                     <div class="form-group">
                         <div class="form-label">Hızlı Dönem Şablonu</div>
@@ -294,6 +302,40 @@ if (!$duzenlemeModu || $ogrenci):
     var basEl = document.getElementById('donem_baslangic');
     var bitEl = document.getElementById('donem_bitis');
     var ucretEl = document.getElementById('aylik_ucret');
+    var ucretAyKutu = document.getElementById('ucretAyKutu');
+    var ucretAyEl = document.getElementById('ucret_gecerli_ay');
+    var ilkUcret = ServisApp.tutarCoz(ucretEl.value);
+
+    function ucretDegistiMi() {
+        var u = ServisApp.tutarCoz(ucretEl.value);
+        return !!ucretAyEl && u !== null && u !== ilkUcret;
+    }
+
+    // Ücret değiştiyse yeni ücretin hangi aydan başlayacağını sor (varsayılan: bu ay)
+    function guncelleUcretAy() {
+        if (!ucretAyEl) return;
+        ucretAyKutu.style.display = ucretDegistiMi() ? '' : 'none';
+        var n = aySayisiHesapla(basEl.value, bitEl.value);
+        if (n <= 0) return;
+        var y = parseInt(basEl.value.slice(0, 4), 10), m = parseInt(basEl.value.slice(5, 7), 10);
+        var anahtar = y + '-' + m + '-' + n;
+        if (ucretAyEl.getAttribute('data-aralik') === anahtar) return;
+        var secili = ucretAyEl.value || ucretAyEl.getAttribute('data-bu-ay');
+        var aylar = [];
+        for (var i = 0; i < n; i++) {
+            var t = new Date(y, m - 1 + i, 1);
+            aylar.push({
+                val: t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0'),
+                ad: t.toLocaleDateString('tr-TR', { month: 'long', year: 'numeric' })
+            });
+        }
+        ucretAyEl.innerHTML = aylar.map(function (a) {
+            return '<option value="' + a.val + '">' + a.ad + '</option>';
+        }).join('');
+        var ilk = aylar[0].val, son = aylar[n - 1].val;
+        ucretAyEl.value = secili < ilk ? ilk : (secili > son ? son : secili);
+        ucretAyEl.setAttribute('data-aralik', anahtar);
+    }
     var bannerText = document.getElementById('canliHesapText');
     var kaydetBtn = document.getElementById('kaydetBtn');
 
@@ -309,6 +351,7 @@ if (!$duzenlemeModu || $ogrenci):
     }
 
     function guncelleHesap() {
+        guncelleUcretAy();
         var aySayisi = aySayisiHesapla(basEl.value, bitEl.value);
         var ucret = ServisApp.tutarCoz(ucretEl.value);
         if (aySayisi === -1) {
@@ -326,12 +369,17 @@ if (!$duzenlemeModu || $ogrenci):
                     : '<strong style="color:var(--danger);">Aylık ücret anlaşılamadı. Örnek: 2500 veya 2.500,50</strong>');
             return;
         }
+        if (ucretDegistiMi()) {
+            bannerText.innerHTML = 'Yeni ücret <strong>' + ServisApp.para(ucret, paraBirimi) + '</strong>, <strong>'
+                + ServisApp.esc(ucretAyEl.options[ucretAyEl.selectedIndex].text) + '</strong> ayından itibaren uygulanacak.';
+            return;
+        }
         var toplam = aySayisi * ucret;
         bannerText.innerHTML = 'Bu tarih aralığında <strong>' + aySayisi + ' ay</strong> otomatik borçlandırılacak '
             + '(Toplam: <strong>' + ServisApp.para(toplam, paraBirimi) + '</strong>)';
     }
 
-    [basEl, bitEl, ucretEl].forEach(function (el) {
+    [basEl, bitEl, ucretEl].concat(ucretAyEl ? [ucretAyEl] : []).forEach(function (el) {
         el.addEventListener('input', guncelleHesap);
         el.addEventListener('change', guncelleHesap);
     });
@@ -385,6 +433,9 @@ if (!$duzenlemeModu || $ogrenci):
         };
         if (form.isletme_id) {
             payload.isletme_id = form.isletme_id.value;
+        }
+        if (ucretDegistiMi()) {
+            payload.ucret_gecerli_ay = ucretAyEl.value;
         }
         if (duzenlemeModu && form.aktif) {
             payload.aktif = form.aktif.checked ? 1 : 0;

@@ -292,7 +292,8 @@ function vk_ucret_degisikligi(PDO $pdo): array
         $yeniK = kurus_yap($detay['aylik_ucret']);
         $eskiK = $sonUcret[$hedefId] ?? null;
         $sonUcret[$hedefId] = $yeniK;
-        if ($eskiK === null || $eskiK === $yeniK) {
+        // Başlangıç ayı seçilerek yapılan değişiklikler zaten bilinçli ve özel tutarları korur
+        if ($eskiK === null || $eskiK === $yeniK || isset($detay['ucret_gecerli_ay'])) {
             continue;
         }
 
@@ -356,7 +357,7 @@ function vk_pasif_ogrenci(PDO $pdo): array
     }
     return vk_sonuc('pasif_ogrenci', 'uyari', 'Borcu süren pasif öğrenci',
         'Pasife alınmış ama ödenmemiş ayları borç olarak duran öğrenciler. Gelecek aylar büyük olasılıkla fazladan borçtur.',
-        'Ayrıldığı aydan sonraki ayları Tahsilat ekranındaki "Düzenle" ile pasif yapın.',
+        'Öğrenciyi bir kez aktif yapıp yeniden pasife alın: gelecek aylar kapanır. Bu aydan önce ayrıldıysa kalan ayları Tahsilat ekranındaki "Düzenle" ile pasif yapın.',
         ['İşletme', 'Öğrenci', 'Son güncelleme', 'Bu aya kadar borç', 'Gelecek ayların borcu', 'Gelecek ay sayısı'], $satirlar);
 }
 
