@@ -480,6 +480,23 @@ function goc_004_borc_isaretleri(PDO $pdo): void
     }
 }
 
+/** istek_anahtari: aynı tahsilat isteği yeniden gelirse ikinci makbuz kesilmez. */
+function goc_005_tahsilat_istek_anahtari(PDO $pdo): void
+{
+    goc_sutun_ekle($pdo, 'tahsilatlar', 'istek_anahtari', 'TEXT NULL', 'VARCHAR(64) NULL');
+    if (db_is_sqlite()) {
+        $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS uq_tahsilat_istek ON tahsilatlar (ogrenci_id, istek_anahtari)');
+        return;
+    }
+    try {
+        $pdo->exec('CREATE UNIQUE INDEX `uq_tahsilat_istek` ON `tahsilatlar` (`ogrenci_id`, `istek_anahtari`)');
+    } catch (PDOException $e) {
+        if ((int)($e->errorInfo[1] ?? 0) !== 1061) { // 1061: indeks zaten var
+            throw $e;
+        }
+    }
+}
+
 function goc_listesi(): array
 {
     return [
@@ -487,6 +504,7 @@ function goc_listesi(): array
         '002_baslangic_tanimlari' => 'goc_002_baslangic_tanimlari',
         '003_makbuz_sayaclari' => 'goc_003_makbuz_sayaclari',
         '004_borc_isaretleri' => 'goc_004_borc_isaretleri',
+        '005_tahsilat_istek_anahtari' => 'goc_005_tahsilat_istek_anahtari',
     ];
 }
 

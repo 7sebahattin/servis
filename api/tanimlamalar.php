@@ -219,6 +219,14 @@ function api_ayarlari_paketle(array $kullanici): array
     $ham = tum_ayarlari_getir($hedefIsletme);
 
     $paraBirimi = $ham['para_birimi'] ?? $ham['varsayilan_para_birimi'] ?? '₺';
+    $onek = $ham['dekont_onek'] ?? 'SRV';
+    if ($hedefIsletme > 0) {
+        // Makbuz öneki ve para birimi işletme kaydından okunur; form da orada geçerli olanı gösterir
+        $isletme = isletme_bilgisi($hedefIsletme);
+        $paraBirimi = (string)$isletme['para_birimi'];
+        $onek = (string)$isletme['dekont_onek'];
+        $ham['uygulama_adi'] = ayar_getir('uygulama_adi', 'Servis Takip');
+    }
     $borcSablon = $ham['whatsapp_borc_sablon'] ?? $ham['whatsapp_hatirlatma_sablon'] ?? '';
     $dekontSablon = $ham['whatsapp_dekont_sablon'] ?? '';
     $raporSablon = $ham['whatsapp_rapor_sablon'] ?? '';
@@ -230,7 +238,7 @@ function api_ayarlari_paketle(array $kullanici): array
         'varsayilan_aylik_ucret' => $ham['varsayilan_aylik_ucret'] ?? '0',
         'para_birimi' => $paraBirimi !== '' ? $paraBirimi : '₺',
         'varsayilan_para_birimi' => $paraBirimi !== '' ? $paraBirimi : '₺',
-        'dekont_onek' => $ham['dekont_onek'] ?? 'SRV',
+        'dekont_onek' => makbuz_onek_duzelt($onek),
         'whatsapp_dekont_sablon' => $dekontSablon,
         'whatsapp_borc_sablon' => $borcSablon,
         'whatsapp_hatirlatma_sablon' => $borcSablon,
@@ -416,11 +424,9 @@ try {
             }
             $dekontAltNot = mb_substr(trim((string)($kaynak['dekont_alt_not'] ?? ($mevcut['dekont_alt_not'] ?? 'Ödemeniz için teşekkür ederiz.'))), 0, 255, 'UTF-8');
 
-            $hamOnek = (string)($kaynak['dekont_onek'] ?? ($mevcut['dekont_onek'] ?? 'SRV'));
-            $dekontOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $hamOnek) ?? '');
-            $dekontOnek = substr($dekontOnek !== '' ? $dekontOnek : 'SRV', 0, 16);
+            $dekontOnek = makbuz_onek_duzelt((string)($kaynak['dekont_onek'] ?? ($mevcut['dekont_onek'] ?? ayar_getir('dekont_onek', 'SRV'))));
 
-            $paraBirimi = mb_substr(trim((string)($kaynak['para_birimi'] ?? ($mevcut['para_birimi'] ?? '₺'))), 0, 10, 'UTF-8');
+            $paraBirimi = mb_substr(trim((string)($kaynak['para_birimi'] ?? ($mevcut['para_birimi'] ?? ayar_getir('para_birimi', '₺')))), 0, 10, 'UTF-8');
             if ($paraBirimi === '') {
                 $paraBirimi = '₺';
             }
@@ -563,7 +569,7 @@ try {
                 $mevcut = api_hedef_kullanici_getir_ve_kontrol($id, $aktifKullanici);
             }
 
-            $kullaniciAdi = strtolower(trim((string)($kaynak['kullanici_adi'] ?? ($mevcut['kullanici_adi'] ?? ''))));
+            $kullaniciAdi = kullanici_adi_duzelt((string)($kaynak['kullanici_adi'] ?? ($mevcut['kullanici_adi'] ?? '')));
             if (!preg_match('/^[a-z0-9._]{3,60}$/', $kullaniciAdi)) {
                 throw new InvalidArgumentException('Kullanıcı adı 3-60 karakter olmalı ve yalnızca küçük harf, rakam, nokta (.) veya alt çizgi (_) içermelidir.', 400);
             }
@@ -1017,7 +1023,13 @@ try {
                 throw new InvalidArgumentException('Dönem başlangıç tarihi bitiş tarihinden sonra olamaz.', 400);
             }
 
-            $sadeceSuperAyarlar = ['kayit_acik', 'kayit_onay_gerekli', 'kayit_varsayilan_rol'];
+            foreach ($girdi as $anahtar => $degerHam) {
+                if (str_starts_with((string)$anahtar, 'whatsapp_') && isset($izinliAyarlar[$anahtar])) {
+                    sablon_dogrula((string)$degerHam, $izinliAyarlar[$anahtar]);
+                }
+            }
+
+            $sadeceSuperAyarlar = ['uygulama_adi', 'kayit_acik', 'kayit_onay_gerekli', 'kayit_varsayilan_rol'];
             $kaydedilenAnahtarlar = [];
             foreach ($girdi as $anahtar => $degerHam) {
                 $anahtar = trim((string)$anahtar);
@@ -1032,8 +1044,7 @@ try {
                 if ($anahtar === 'varsayilan_aylik_ucret') {
                     $deger = $deger !== '' ? (string)tutar_zorunlu($deger, 'Varsayılan aylık ücret') : '0';
                 } elseif ($anahtar === 'dekont_onek') {
-                    $temizOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $deger) ?? '');
-                    $deger = substr($temizOnek !== '' ? $temizOnek : 'SRV', 0, 16);
+                    $deger = makbuz_onek_duzelt($deger);
                 } elseif ($anahtar === 'para_birimi' || $anahtar === 'varsayilan_para_birimi') {
                     $deger = mb_substr($deger !== '' ? $deger : '₺', 0, 10, 'UTF-8');
                 } elseif ($anahtar === 'uygulama_adi') {
@@ -1052,6 +1063,11 @@ try {
 
                 ayar_kaydet($anahtar, $deger, in_array($anahtar, $sadeceSuperAyarlar, true) ? 0 : $isletmeId, $izinliAyarlar[$anahtar]);
                 $kaydedilenAnahtarlar[] = $anahtar;
+                if ($isletmeId > 0 && in_array($anahtar, ['dekont_onek', 'para_birimi', 'varsayilan_para_birimi'], true)) {
+                    $sutun = $anahtar === 'dekont_onek' ? 'dekont_onek' : 'para_birimi';
+                    db()->prepare("UPDATE isletmeler SET {$sutun} = ?, guncelleme_tarihi = ? WHERE id = ?")
+                        ->execute([$deger, db_now(), $isletmeId]);
+                }
 
                 // Uyumluluk eşitlemesi: goc.php / rapor_servis.php ile iki anahtar da güncel kalsın
                 if ($anahtar === 'para_birimi') {
@@ -1120,6 +1136,8 @@ try {
         default:
             json_yanit(false, 'Geçersiz işlem parametresi.', [], 400);
     }
+} catch (PDOException $e) {
+    vt_hatasi_yanitla($e, 'api/tanimlamalar');
 } catch (InvalidArgumentException | RuntimeException $e) {
     json_yanit(false, $e->getMessage(), [], hata_kodu_ayikla($e, 400));
 } catch (Throwable $e) {

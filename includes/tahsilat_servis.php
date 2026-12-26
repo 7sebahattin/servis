@@ -6,17 +6,19 @@ declare(strict_types=1);
  * Tüm parasal hesaplamalar kuruş (int) hassasiyetinde ve atomik DB işlemleriyle yapılır.
  */
 
+function makbuz_onek_duzelt(string $ham): string
+{
+    $onek = substr(strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $ham) ?? ''), 0, 8);
+    return $onek !== '' ? $onek : 'SRV';
+}
+
 function makbuz_no_uret(int $isletmeId): string
 {
     $pdo = db();
     $stmt = $pdo->prepare('SELECT dekont_onek FROM isletmeler WHERE id = ? LIMIT 1');
     $stmt->execute([$isletmeId]);
     $hamOnek = (string)($stmt->fetchColumn() ?: 'SRV');
-    $onek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $hamOnek) ?? '');
-    if ($onek === '') {
-        $onek = 'SRV';
-    }
-    $onek = substr($onek, 0, 8);
+    $onek = makbuz_onek_duzelt($hamOnek);
 
     // Sıra numarası tek satırlık sayaçtan atomik alınır; satır, işlem (transaction) bitene
     // kadar kilitli kalır. Böylece aynı anda alınan iki tahsilat aynı numarayı üretemez.
@@ -123,6 +125,55 @@ function sablon_doldur(string $sablon, array $degiskenler): string
     return trim(strtr($sablon, $harita));
 }
 
+/** WhatsApp şablonlarında kullanılabilen alanlar. Kısa adlar, uzun adların eş anlamlısıdır. */
+function sablon_alanlari(): array
+{
+    return [
+        'ogrenci_ad', 'veli_ad', 'aylar', 'tutar', 'makbuz_no', 'odeme_tarihi', 'odeme_yontemi',
+        'toplam_borc', 'toplam_odenen', 'kalan_borc', 'geciken_borc', 'isletme_ad', 'iban', 'ogrenci', 'isletme',
+    ];
+}
+
+/** Şablonu doldurur; o mesajda karşılığı olmayan alan veliye {alan} diye gitmez, "-" yazılır. */
+function whatsapp_mesaji(string $sablon, array $degiskenler): string
+{
+    $degiskenler['ogrenci'] = $degiskenler['ogrenci_ad'] ?? '';
+    $degiskenler['isletme'] = $degiskenler['isletme_ad'] ?? '';
+    $tam = [];
+    foreach (sablon_alanlari() as $alan) {
+        $deger = trim((string)($degiskenler[$alan] ?? ''));
+        $tam[$alan] = $deger !== '' ? $deger : '-';
+    }
+    return sablon_doldur($sablon, $tam);
+}
+
+function sablon_dogrula(string $sablon, string $ad): void
+{
+    preg_match_all('/\{([^{}\s]+)\}/u', $sablon, $m);
+    $bilinmeyen = array_diff(array_unique($m[1]), sablon_alanlari());
+    if ($bilinmeyen) {
+        throw new InvalidArgumentException($ad . ' içinde tanınmayan alan var: {' . implode('}, {', $bilinmeyen) . '}', 400);
+    }
+}
+
+const BENZER_TAHSILAT_KODU = 428;
+
+/** Son 10 dakikada aynı öğrenciden aynı toplamla kesilmiş geçerli makbuzun numarası. */
+function benzer_tahsilat_bul(PDO $pdo, int $ogrenciId, int $toplamKurus): ?string
+{
+    $stmt = $pdo->prepare(
+        'SELECT makbuz_no, toplam_tutar FROM tahsilatlar
+         WHERE ogrenci_id = ? AND iptal = 0 AND olusturma_tarihi >= ? ORDER BY id DESC'
+    );
+    $stmt->execute([$ogrenciId, date('Y-m-d H:i:s', time() - 600)]);
+    foreach ($stmt->fetchAll() as $t) {
+        if (kurus_yap($t['toplam_tutar']) === $toplamKurus) {
+            return (string)$t['makbuz_no'];
+        }
+    }
+    return null;
+}
+
 function tahsilat_kaydet(array $veri): array
 {
     $pdo = db();
@@ -149,11 +200,17 @@ function tahsilat_kaydet(array $veri): array
     if (!gecerli_tarih_mi($odemeTarihi)) {
         throw new InvalidArgumentException('Geçerli bir ödeme tarihi girin (YYYY-AA-GG).', 400);
     }
+    if ($odemeTarihi > db_today()) {
+        throw new InvalidArgumentException('Ödeme tarihi ileri bir tarih olamaz.', 400);
+    }
+    if ($odemeTarihi < '2000-01-01') {
+        throw new InvalidArgumentException('Ödeme tarihi çok eski görünüyor. Yılı kontrol edin.', 400);
+    }
 
     $odemeYontemiId = isset($veri['odeme_yontemi_id']) && $veri['odeme_yontemi_id'] !== ''
         ? (int)$veri['odeme_yontemi_id']
         : null;
-    $odemeYontemiAd = trim((string)($veri['odeme_yontemi_ad'] ?? ''));
+    $odemeYontemiAd = metin_sinirli($veri['odeme_yontemi_ad'] ?? '', 80, 'Ödeme yöntemi');
 
     if ($odemeYontemiId !== null && $odemeYontemiId > 0) {
         $yStmt = $pdo->prepare(
@@ -168,9 +225,17 @@ function tahsilat_kaydet(array $veri): array
         if ($yontemIsletme !== 0 && $yontemIsletme !== $isletmeId) {
             throw new InvalidArgumentException('Seçilen ödeme yöntemi bu işletmeye ait değil.', 403);
         }
-        $odemeYontemiAd = (string)$yontem['ad'];
+        $odemeYontemiAd = mb_substr((string)$yontem['ad'], 0, 80, 'UTF-8');
     } else {
         $odemeYontemiId = null;
+        if ($odemeYontemiAd === '') {
+            throw new InvalidArgumentException('Lütfen ödeme yöntemini seçin.', 400);
+        }
+    }
+
+    $istekAnahtari = trim((string)($veri['istek_anahtari'] ?? ''));
+    if ($istekAnahtari !== '' && !preg_match('/^[A-Za-z0-9-]{8,64}$/', $istekAnahtari)) {
+        throw new InvalidArgumentException('Geçersiz istek anahtarı.', 400);
     }
 
     $hamKalemler = $veri['kalemler'] ?? [];
@@ -214,6 +279,27 @@ function tahsilat_kaydet(array $veri): array
     $pdo->beginTransaction();
     try {
         ogrenci_satirini_kilitle($pdo, $ogrenciId);
+
+        // Yanıtı ulaşmamış istek tekrar gönderildiyse yeni makbuz kesmeden ilk makbuzu döndür
+        if ($istekAnahtari !== '') {
+            $oncekiStmt = $pdo->prepare('SELECT id FROM tahsilatlar WHERE ogrenci_id = ? AND istek_anahtari = ? LIMIT 1');
+            $oncekiStmt->execute([$ogrenciId, $istekAnahtari]);
+            $oncekiId = (int)$oncekiStmt->fetchColumn();
+            if ($oncekiId > 0) {
+                $pdo->commit();
+                return tahsilat_getir($oncekiId) ?? [];
+            }
+        }
+        if (!empty($veri['benzer_kontrol'])) {
+            $benzerNo = benzer_tahsilat_bul($pdo, $ogrenciId, array_sum($birlesikKalemler));
+            if ($benzerNo !== null) {
+                throw new RuntimeException(
+                    "Bu öğrenciden az önce aynı tutarda tahsilat alındı (Makbuz: {$benzerNo}).",
+                    BENZER_TAHSILAT_KODU
+                );
+            }
+        }
+
         $borcStmt = $pdo->prepare(
             "SELECT * FROM ogrenci_aylik_borclar WHERE id = ? AND ogrenci_id = ? AND isletme_id = ? LIMIT 1{$forUpdate}"
         );
@@ -263,8 +349,8 @@ function tahsilat_kaydet(array $veri): array
             'INSERT INTO tahsilatlar
              (isletme_id, ogrenci_id, makbuz_no, toplam_tutar, odeme_yontemi_id, odeme_yontemi_ad,
               odeme_tarihi, aciklama, iptal, iptal_nedeni, iptal_tarihi, iptal_eden_id,
-              olusturan_kullanici_id, olusturma_tarihi)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, \'\', NULL, NULL, ?, ?)'
+              olusturan_kullanici_id, olusturma_tarihi, istek_anahtari)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, \'\', NULL, NULL, ?, ?, ?)'
         );
         $insTah->execute([
             $isletmeId,
@@ -277,6 +363,7 @@ function tahsilat_kaydet(array $veri): array
             $aciklama,
             $olusturanId,
             $simdi,
+            $istekAnahtari !== '' ? $istekAnahtari : null,
         ]);
         $tahsilatId = (int)$pdo->lastInsertId();
 
@@ -590,13 +677,17 @@ function tahsilat_getir(int $tahsilatId): ?array
         "Sayın {veli_ad}, {ogrenci_ad} isimli öğrencimizin {aylar} servis ücreti ödemesi alınmıştır.\nMakbuz No: {makbuz_no}\nÖdenen Tutar: {tutar}\nKalan Toplam Borç: {kalan_borc}\n{isletme_ad}",
         $isletmeId
     );
-    $whatsappMesaj = sablon_doldur($sablon, [
+    $whatsappMesaj = whatsapp_mesaji($sablon, [
         'veli_ad' => (string)($row['veli_ad_soyad'] ?: 'Veli'),
         'ogrenci_ad' => (string)$row['ogrenci_ad_soyad'],
         'aylar' => $aylarOzet,
         'makbuz_no' => (string)$row['makbuz_no'],
         'tutar' => para_format($toplamTutar, $paraBirimi),
         'kalan_borc' => para_format($kalanBorc, $paraBirimi),
+        'toplam_borc' => para_format(kurus_dan_tl($ozet['toplam_borc_k']), $paraBirimi),
+        'toplam_odenen' => para_format(kurus_dan_tl($ozet['toplam_odenen_k']), $paraBirimi),
+        'geciken_borc' => para_format(kurus_dan_tl($ozet['geciken_borc_k']), $paraBirimi),
+        'iban' => (string)$row['isletme_iban'],
         'odeme_tarihi' => tarih_format((string)$row['odeme_tarihi']),
         'odeme_yontemi' => (string)$row['odeme_yontemi_ad'],
         'isletme_ad' => (string)$row['isletme_ad'],

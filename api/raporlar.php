@@ -50,6 +50,8 @@ try {
         default:
             json_yanit(false, 'Geçersiz rapor tipi.', [], 400);
     }
+} catch (PDOException $e) {
+    vt_hatasi_yanitla($e, 'api/raporlar');
 } catch (InvalidArgumentException | RuntimeException $e) {
     json_yanit(false, $e->getMessage(), [], hata_kodu_ayikla($e, 400));
 } catch (Throwable $e) {

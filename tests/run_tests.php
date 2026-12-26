@@ -315,13 +315,13 @@ try {
     assert_true(kurulum_gerekli_mi(), 'Başlangıçta kurulum gerekli (sıfır kullanıcı)');
 
     $goc1 = goc_calistir();
-    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari', '004_borc_isaretleri'], $goc1['uygulanan'], 'İlk göçte tüm sürümler uygulandı');
+    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari', '004_borc_isaretleri', '005_tahsilat_istek_anahtari'], $goc1['uygulanan'], 'İlk göçte tüm sürümler uygulandı');
     assert_same([], $goc1['hatalar'], 'İlk göç hatasız tamamlandı');
     assert_true(!goc_gerekli_mi(), 'Göç sonrası goc_gerekli_mi() false döner');
 
     $goc2 = goc_calistir();
     assert_same([], $goc2['uygulanan'], 'İkinci goc_calistir() çağrısında yeni göç uygulanmadı (idempotent)');
-    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari', '004_borc_isaretleri'], $goc2['atlanan'], 'İkinci çağrıda tüm göçler atlandı');
+    assert_same(['001_ilk_sema', '002_baslangic_tanimlari', '003_makbuz_sayaclari', '004_borc_isaretleri', '005_tahsilat_istek_anahtari'], $goc2['atlanan'], 'İkinci çağrıda tüm göçler atlandı');
 
     $pdo = db();
     $beklenenTablolar = [
@@ -543,6 +543,7 @@ try {
     $sTahsilatA = http_istek($baseUrl, 'api/tahsilat.php?islem=kaydet', 'POST', [
         'ogrenci_id' => $ogrenciA1Id,
         'odeme_tarihi' => db_today(),
+        'odeme_yontemi_ad' => 'Nakit',
         'kalemler' => [['borc_id' => $borcA1IlkId, 'tutar' => 500]],
     ], $soforACookie, ['X-CSRF-Token: ' . $soforACsrf], true);
     assert_same(200, $sTahsilatA['status'], 'Şoför A kendi öğrencisi (A1) için tahsilat alabilir');
@@ -575,6 +576,34 @@ try {
     assert_same(404, http_istek($baseUrl, "api/ogrenciler.php?islem=detay&id={$ogrenciA1Id}", 'GET', null, $yonBCookie)['status'], 'Yönetici B Öğrenci A1 detayını okuyamaz (404)');
     assert_same(403, http_istek($baseUrl, 'api/ogrenciler.php?islem=kaydet', 'POST', ['id' => $ogrenciA1Id, 'ad_soyad' => 'Hack'], $yonBCookie, ['X-CSRF-Token: ' . $yonBCsrf], true)['status'], 'Yönetici B Öğrenci A1 kaydını düzenleyemez (403)');
     assert_same(403, http_istek($baseUrl, 'api/tahsilat.php?islem=kaydet', 'POST', ['ogrenci_id' => $ogrenciA1Id, 'kalemler' => [['borc_id' => $borcA1IlkId, 'tutar' => 100]]], $yonBCookie, ['X-CSRF-Token: ' . $yonBCsrf], true)['status'], 'Yönetici B Öğrenci A1 için tahsilat alamaz (403)');
+
+    // Tekrarlanan istek, benzer tahsilat ve işletme ayarları (HTTP üzerinden)
+    $odeA = static fn(array $ek): array => http_istek($baseUrl, 'api/tahsilat.php?islem=kaydet', 'POST', array_merge([
+        'ogrenci_id' => $ogrenciA1Id, 'odeme_tarihi' => db_today(), 'odeme_yontemi_ad' => 'Nakit',
+        'kalemler' => [['borc_id' => $borcA1IlkId, 'tutar' => 7]],
+    ], $ek), $soforACookie, ['X-CSRF-Token: ' . $soforACsrf], true);
+    $ode1 = $odeA(['istek_anahtari' => 'aaaaaaaa1111']);
+    $ode2 = $odeA(['istek_anahtari' => 'aaaaaaaa1111']);
+    assert_same($ode1['json']['veri']['makbuz_no'], $ode2['json']['veri']['makbuz_no'], 'Aynı isteğin tekrarı ikinci makbuz kesmedi');
+    $ode3 = $odeA(['istek_anahtari' => 'bbbbbbbb2222']);
+    assert_same(428, $ode3['status'], 'Az önceyle aynı tutarda ikinci tahsilat onay istedi');
+    $ode4 = $odeA(['istek_anahtari' => 'bbbbbbbb2222', 'tekrar_onay' => 1]);
+    assert_same(200, $ode4['status'], 'Onaylanınca ikinci tahsilat kaydedildi');
+    foreach ([$ode1, $ode4] as $o) {
+        tahsilat_iptal((int)$o['json']['veri']['id'], 'test');
+    }
+
+    $ayarB = static fn(array $a): array => http_istek($baseUrl, 'api/tanimlamalar.php?islem=ayar_kaydet', 'POST', ['ayarlar' => $a], $yonBCookie, ['X-CSRF-Token: ' . $yonBCsrf], true);
+    $eskiAd = ayar_getir('uygulama_adi', 'Servis Takip');
+    $a1 = $ayarB(['dekont_onek' => 'yeni-önek12345', 'para_birimi' => '€', 'uygulama_adi' => 'Ele Geçti']);
+    assert_same(200, $a1['status'], 'İşletme yöneticisi ayarlarını kaydetti');
+    $islB = $pdo->query("SELECT i.dekont_onek, i.para_birimi FROM isletmeler i JOIN ogrenciler o ON o.isletme_id = i.id WHERE o.id = {$ogrenciB1Id}")->fetch();
+    assert_same(['dekont_onek' => 'YENINEK1', 'para_birimi' => '€'], $islB, 'Makbuz öneki ve para birimi işletmeye gerçekten uygulandı');
+    assert_same(['YENINEK1', '€'], [$a1['json']['veri']['ayarlar']['dekont_onek'], $a1['json']['veri']['ayarlar']['para_birimi']], 'Ayar formu geçerli değerleri gösteriyor');
+    assert_same($eskiAd, ayar_getir('uygulama_adi', 'Servis Takip'), 'İşletme yöneticisi uygulama adını değiştiremedi');
+    $a2 = $ayarB(['whatsapp_borc_sablon' => 'Merhaba {velii}']);
+    assert_same(400, $a2['status'], 'Şablondaki yanlış yazılmış alan reddedildi');
+    $ayarB(['para_birimi' => '₺']);
     assert_same(403, http_istek($baseUrl, 'api/tahsilat.php?islem=iptal', 'POST', ['id' => $tahsilatA1Id, 'neden' => 'Hack'], $yonBCookie, ['X-CSRF-Token: ' . $yonBCsrf], true)['status'], 'Yönetici B İşletme A makbuzunu iptal edemez (403)');
     assert_same(404, http_istek($baseUrl, "api/raporlar.php?islem=ogrenci_alacak&ogrenci_id={$ogrenciA1Id}", 'GET', null, $yonBCookie)['status'], 'Yönetici B Öğrenci A1 alacak raporunu göremez (404)');
 
@@ -855,8 +884,6 @@ try {
     test_etiket('9. Raporlar ve Özet (ozet_verileri, alacak_raporu, ogrenci_alacak_raporu)');
 
     $referansAy = '2027-02';
-    // 2027-02 referansına göre geciken aylar (< 2027-02):
-    // 2026-11 (kalan 2.000) + 2027-01 (kalan 1.500) = 3.500,00 TL geciken
     // 2027-02 (bu ay) beklenen: 2.500, ödenen: 2.500, kalan: 0
     $ozet = ozet_verileri($isletmeCId, $referansAy);
     assert_same(1, $ozet['toplam_ogrenci_sayisi'], 'Özet öğrenci sayısı: 1');
@@ -868,7 +895,12 @@ try {
     assert_kurus(6000.00, $ozet['toplam_tahsilat'], 'Özet toplam kasa tahsilatı (iptaller hariç): 6.000,00 TL');
     assert_same(2, $ozet['toplam_makbuz_sayisi'], 'Aktif makbuz sayısı: 2 (iptal edilen 1 makbuz hariç)');
     assert_kurus(8500.00, $ozet['toplam_kalan'], 'Özet toplam kalan: 8.500,00 TL');
-    assert_kurus(3500.00, $ozet['toplam_geciken'], 'Özet geciken alacak (2027-02 öncesi): 3.500,00 TL');
+    assert_kurus(
+        array_sum(array_column(ogrenci_listele(['isletme_id' => $isletmeCId]), 'geciken_borc')),
+        $ozet['toplam_geciken'],
+        'Geciken alacak seçilen aya göre değil bugüne göre: öğrenci listesiyle aynı'
+    );
+    assert_kurus($ozet['toplam_geciken'], ozet_verileri($isletmeCId, '2027-06')['toplam_geciken'], 'İleri ay seçmek geciken alacağı değiştirmedi');
     assert_kurus(2500.00, $ozet['bu_ay']['beklenen'], 'Seçili ay (2027-02) beklenen: 2.500,00 TL');
     assert_kurus(2500.00, $ozet['bu_ay']['odenen'], 'Seçili ay (2027-02) ödenen: 2.500,00 TL');
     assert_kurus(0.00, $ozet['bu_ay']['kalan'], 'Seçili ay (2027-02) kalan: 0,00 TL');
@@ -1036,6 +1068,7 @@ try {
 
     $t11Borc = (int)$t11Ogr['borclar'][0]['id'];
     $t11Ode = static fn(mixed $tutar): array => tahsilat_kaydet([
+        'odeme_yontemi_ad' => 'Nakit',
         'ogrenci_id' => $t11Id, 'odeme_tarihi' => db_today(),
         'kalemler' => [['borc_id' => $t11Borc, 'tutar' => $tutar]],
     ]);
@@ -1114,8 +1147,9 @@ try {
     ]);
     $bozuk = $vkOgr('VK Bozuk', 2500);
     $borcId = (int)ogrenci_getir($bozuk)['borclar'][0]['id'];
-    $vkM = tahsilat_kaydet(['ogrenci_id' => $bozuk, 'odeme_tarihi' => '2099-01-01', 'kalemler' => [['borc_id' => $borcId, 'tutar' => 1.5]]]);
-    $vkM2 = tahsilat_kaydet(['ogrenci_id' => $bozuk, 'odeme_tarihi' => db_today(), 'kalemler' => [['borc_id' => $borcId, 'tutar' => 1.5]]]);
+    $vkM = tahsilat_kaydet(['ogrenci_id' => $bozuk, 'odeme_tarihi' => db_today(), 'odeme_yontemi_ad' => 'Nakit', 'kalemler' => [['borc_id' => $borcId, 'tutar' => 1.5]]]);
+    $pdo->prepare('UPDATE tahsilatlar SET odeme_tarihi = ?, odeme_yontemi_ad = \'\' WHERE id = ?')->execute(['2099-01-01', $vkM['id']]); // ileri tarihli, yöntemsiz eski kayıt
+    $vkM2 = tahsilat_kaydet(['ogrenci_id' => $bozuk, 'odeme_tarihi' => db_today(), 'odeme_yontemi_ad' => 'Nakit', 'kalemler' => [['borc_id' => $borcId, 'tutar' => 1.5]]]);
     $pdo->exec("UPDATE ogrenci_aylik_borclar SET odenen = 100 WHERE id = {$borcId}");
     $pdo->exec("UPDATE tahsilatlar SET toplam_tutar = 7 WHERE id = {$vkM2['id']}");
     $vkOgr('VK Ucuz', 2.5);
@@ -1195,7 +1229,7 @@ try {
     // Pasife alma
     $bk1 = $bkOgr('BK Pasif');
     borc_guncelle((int)$bkAy($bk1, 1)['id'], ['durum' => 'pasif']);
-    tahsilat_kaydet(['ogrenci_id' => $bk1, 'odeme_tarihi' => db_today(), 'kalemler' => [['borc_id' => (int)$bkAy($bk1, 2)['id'], 'tutar' => 400]]]);
+    tahsilat_kaydet(['ogrenci_id' => $bk1, 'odeme_tarihi' => db_today(), 'odeme_yontemi_ad' => 'Nakit', 'kalemler' => [['borc_id' => (int)$bkAy($bk1, 2)['id'], 'tutar' => 400]]]);
     $d = ogrenci_durum_degistir($bk1, false, $bkSenkron);
     assert_same([$ayFark(3)], $bkSenkron['kapatilan_aylar'], 'Pasife almada yalnızca ödemesiz gelecek ay kapandı');
     assert_kurus(3600, $d['kalan_borc'], 'Geçmiş ve bu ayın borcu ile ödeme alınmış ayın kalanı korundu (3.000 + 600)');
@@ -1218,7 +1252,7 @@ try {
     // Ücret değişikliği
     $bk3 = $bkOgr('BK Ücret');
     borc_guncelle((int)$bkAy($bk3, 2)['id'], ['tutar' => 700]);
-    tahsilat_kaydet(['ogrenci_id' => $bk3, 'odeme_tarihi' => db_today(), 'kalemler' => [['borc_id' => (int)$bkAy($bk3, 1)['id'], 'tutar' => 10]]]);
+    tahsilat_kaydet(['ogrenci_id' => $bk3, 'odeme_tarihi' => db_today(), 'odeme_yontemi_ad' => 'Nakit', 'kalemler' => [['borc_id' => (int)$bkAy($bk3, 1)['id'], 'tutar' => 10]]]);
     ogrenci_kaydet(['aylik_ucret' => 1500], $bk3);
     assert_same([1000.0, 1000.0, 1500.0, 1000.0, 700.0, 1500.0], $bkTutarlar($bk3), 'Varsayılan: yeni ücret bu aydan başladı; geçmiş, ödemeli ve özel aylar korundu');
     ogrenci_kaydet(['aylik_ucret' => 1800, 'ucret_gecerli_ay' => $ayFark(-1)], $bk3);
@@ -1240,6 +1274,34 @@ try {
     goc_004_borc_isaretleri($pdo);
     ogrenci_kaydet(['aylik_ucret' => 2500, 'ucret_gecerli_ay' => $ayFark(-2)], $bk3);
     assert_same([1000.0, 1800.0, 1800.0, 1000.0, 2500.0, 2500.0], $bkTutarlar($bk3), 'Göç öncesi farklı tutarlı aylar korundu');
+
+    // =========================================================================
+    test_etiket('14. Diğer Hatalar: Şablon Alanları, Tarih, Yöntem, Uzunluk, Dönem ve Giriş');
+    $dh = $bkOgr('DH Öğrenci');
+    $dhIsl = (int)ogrenci_getir($dh)['isletme_id'];
+    $pdo->prepare('UPDATE isletmeler SET iban = ? WHERE id = ?')->execute(['TR12 3456', $dhIsl]);
+    $tumAlanlar = '{' . implode('}|{', sablon_alanlari()) . '}';
+    foreach (['whatsapp_dekont_sablon', 'whatsapp_hatirlatma_sablon', 'whatsapp_rapor_sablon'] as $anahtar) {
+        ayar_kaydet($anahtar, $tumAlanlar, $dhIsl);
+    }
+    $rap = ogrenci_alacak_raporu($dh);
+    assert_true(!str_contains($rap['hatirlatma_mesaj'], '{') && str_contains($rap['hatirlatma_mesaj'], 'DH Öğrenci') && str_contains($rap['hatirlatma_mesaj'], 'TR12 3456'), 'Hatırlatma mesajında tüm alanlar dolduruldu');
+    assert_true(str_contains($rap['whatsapp_mesaj'], '|-|-|-|'), 'Ödemesi olmayan öğrencide makbuz alanları "-" oldu');
+    $dhBorc = (int)$bkAy($dh, 0)['id'];
+    $dhOde = static fn(array $ek): array => tahsilat_kaydet(array_merge(['ogrenci_id' => $dh, 'odeme_tarihi' => db_today(), 'odeme_yontemi_ad' => 'Nakit', 'kalemler' => [['borc_id' => $dhBorc, 'tutar' => 5]]], $ek));
+    $dhM = $dhOde([]);
+    assert_true(!str_contains($dhM['whatsapp_mesaj'], '{') && str_contains($dhM['whatsapp_mesaj'], 'TR12 3456') && str_contains($dhM['whatsapp_mesaj'], $dhM['makbuz_no']), 'Dekont mesajında tüm alanlar dolduruldu');
+    assert_true(str_contains(ogrenci_alacak_raporu($dh)['whatsapp_mesaj'], $dhM['makbuz_no']), 'Rapor mesajı son makbuzu yazdı');
+
+    assert_throws(static fn() => $dhOde(['odeme_tarihi' => date('Y-m-d', strtotime('+1 day'))]), InvalidArgumentException::class, 'İleri tarihli tahsilat reddedildi', 400);
+    assert_throws(static fn() => $dhOde(['odeme_yontemi_ad' => '']), InvalidArgumentException::class, 'Ödeme yöntemi boş tahsilat reddedildi', 400);
+    assert_throws(static fn() => ogrenci_kaydet(['ad_soyad' => str_repeat('a', 151)], $dh), InvalidArgumentException::class, 'Çok uzun ad anlaşılır hatayla reddedildi', 400);
+    assert_throws(static fn() => tanim_kaydet(['tip' => 'okul', 'ad' => str_repeat('a', 151)]), InvalidArgumentException::class, 'Çok uzun tanım adı reddedildi', 400);
+    assert_throws(static fn() => ogrenci_kaydet(['donem_baslangic' => '2026-01-01', 'donem_bitis' => '2031-01-31'], $dh), InvalidArgumentException::class, '61 aylık dönem reddedildi', 400);
+    assert_same(60, ay_sayisi('2026-01-01', '2030-12-31'), '60 aylık dönem sınırın içinde');
+    $pdo->prepare('UPDATE ogrenciler SET donem_bitis = ? WHERE id = ?')->execute(['2040-01-01', $dh]);
+    assert_same($dh, ogrenci_kaydet(['telefon' => '05551112233'], $dh), 'Eski uzun dönemli öğrencinin diğer bilgileri düzenlenebiliyor');
+    assert_same(['ilker', 'ilker', 'ilker'], array_map('kullanici_adi_duzelt', ['ILKER', 'İLKER', ' ılker ']), 'Büyük I/İ ile yazılan kullanıcı adı aynı');
 
 } catch (Throwable $e) {
     $testSayac['toplam']++;

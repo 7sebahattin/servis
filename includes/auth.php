@@ -334,7 +334,7 @@ function giris_deneme_dosyasi(string $kullaniciAdi): string
         }
     }
 
-    $anahtar = hash('sha256', istemci_ip() . '|' . strtolower(trim($kullaniciAdi)));
+    $anahtar = hash('sha256', istemci_ip() . '|' . kullanici_adi_duzelt($kullaniciAdi));
     return $dizin . '/' . $anahtar . '.json';
 }
 
@@ -409,7 +409,8 @@ function kullanici_oturum_ac(int $kullaniciId): void
 
 function giris_yap(string $kullaniciAdi, string $sifre): array
 {
-    $kullaniciAdi = trim($kullaniciAdi);
+    $hamKullaniciAdi = trim($kullaniciAdi);
+    $kullaniciAdi = kullanici_adi_duzelt($kullaniciAdi);
     if ($kullaniciAdi === '' || $sifre === '') {
         return ['ok' => false, 'mesaj' => 'Kullanıcı adı ve şifre zorunludur.', 'kullanici' => null];
     }
@@ -429,10 +430,12 @@ function giris_yap(string $kullaniciAdi, string $sifre): array
          FROM kullanicilar k
          INNER JOIN roller r ON r.id = k.rol_id
          LEFT JOIN isletmeler i ON i.id = k.isletme_id
-         WHERE LOWER(k.kullanici_adi) = LOWER(?)
+         WHERE k.kullanici_adi IN (?, ?) OR LOWER(k.kullanici_adi) = LOWER(?)
+         ORDER BY CASE WHEN k.kullanici_adi = ? THEN 0 ELSE 1 END, k.id
          LIMIT 1'
     );
-    $stmt->execute([$kullaniciAdi]);
+    // Eski kurulumlarda büyük harfle kaydedilmiş ad da yazıldığı gibi bulunsun
+    $stmt->execute([$kullaniciAdi, $hamKullaniciAdi, $hamKullaniciAdi, $hamKullaniciAdi]);
     $row = $stmt->fetch();
 
     if (!$row || !password_verify($sifre, (string)$row['sifre_hash'])) {
@@ -610,7 +613,7 @@ function uye_kayit_yap(array $veri): array
 
     $isletmeAdi = trim((string)($veri['isletme_adi'] ?? ''));
     $adSoyad = trim((string)($veri['ad_soyad'] ?? ''));
-    $kullaniciAdi = strtolower(trim((string)($veri['kullanici_adi'] ?? '')));
+    $kullaniciAdi = kullanici_adi_duzelt((string)($veri['kullanici_adi'] ?? ''));
     $telefon = telefon_temizle((string)($veri['telefon'] ?? ''));
     $sifre = (string)($veri['sifre'] ?? '');
     $sifreTekrar = (string)($veri['sifre_tekrar'] ?? '');
@@ -661,9 +664,9 @@ function uye_kayit_yap(array $veri): array
     $kullaniciAktif = $onayGerekli ? 0 : 1;
 
     $temizOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $isletmeAdi) ?: '') ?? '');
-    $dekontOnek = substr($temizOnek !== '' ? $temizOnek : ayar_getir('dekont_onek', 'SRV', 0), 0, 3);
+    $dekontOnek = substr($temizOnek, 0, 3);
     if (strlen($dekontOnek) < 2) {
-        $dekontOnek = 'SRV';
+        $dekontOnek = makbuz_onek_duzelt(ayar_getir('dekont_onek', 'SRV', 0));
     }
     $paraBirimi = ayar_getir('para_birimi', '₺', 0);
     if ($paraBirimi === '') {

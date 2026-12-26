@@ -62,6 +62,8 @@ try {
             if (!$detay) {
                 json_yanit(false, 'Öğrenci bulunamadı veya erişim yetkiniz yok.', [], 404);
             }
+            $detay['isletme'] = isletme_bilgisi((int)$detay['isletme_id']);
+            $detay['hatirlatma_mesaj'] = ogrenci_whatsapp_mesajlari($detay, $detay['isletme'])['hatirlatma'];
             json_yanit(true, 'Öğrenci detayı getirildi.', $detay);
 
         case 'kaydet':
@@ -125,6 +127,8 @@ try {
         default:
             json_yanit(false, 'Geçersiz işlem parametresi.', [], 400);
     }
+} catch (PDOException $e) {
+    vt_hatasi_yanitla($e, 'api/ogrenciler');
 } catch (InvalidArgumentException | RuntimeException $e) {
     json_yanit(false, $e->getMessage(), [], hata_kodu_ayikla($e, 400));
 } catch (Throwable $e) {

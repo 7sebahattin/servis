@@ -239,6 +239,15 @@ function ay_adi_tr(string $ym): string
     return $isimler[$ay] . ' ' . $yil;
 }
 
+const EN_FAZLA_DONEM_AYI = 60;
+
+/** İki tarihin ayları arasındaki ay sayısı (ikisi de dahil). */
+function ay_sayisi(string $baslangic, string $bitis): int
+{
+    return ((int)substr($bitis, 0, 4) - (int)substr($baslangic, 0, 4)) * 12
+        + (int)substr($bitis, 5, 2) - (int)substr($baslangic, 5, 2) + 1;
+}
+
 function ay_araligi_uret(string $baslangic, string $bitis): array
 {
     $bas = substr(trim($baslangic), 0, 7);
@@ -256,7 +265,7 @@ function ay_araligi_uret(string $baslangic, string $bitis): array
 
     $sonuc = [];
     $sayac = 0;
-    while ($cur <= $end && $sayac < 60) {
+    while ($cur <= $end && $sayac < EN_FAZLA_DONEM_AYI) {
         $sonuc[] = $cur->format('Y-m');
         $cur = $cur->modify('+1 month');
         $sayac++;
@@ -503,6 +512,40 @@ function hata_kodu_ayikla(Throwable $e, int $varsayilan = 400): int
         return $kod;
     }
     return $varsayilan;
+}
+
+/**
+ * Veritabanı hatasını kullanıcıya SQL ayrıntısı göstermeden bildirir.
+ * PDOException, RuntimeException'dan türediği için API'lerde ondan önce yakalanmalıdır.
+ */
+function vt_hatasi_yanitla(PDOException $e, string $kaynak): never
+{
+    error_log("[{$kaynak}] " . $e->getMessage());
+    $kod = (int)($e->errorInfo[1] ?? 0);
+    // MySQL 1205/1213: kilit bekleme/çakışma, SQLite 5: veritabanı meşgul
+    if (in_array($kod, db_is_sqlite() ? [5] : [1205, 1213], true)) {
+        json_yanit(false, 'Aynı anda başka bir işlem yapılıyordu. Lütfen tekrar deneyin.', [], 409);
+    }
+    json_yanit(false, app_debug_mi() ? $e->getMessage() : 'Kayıt sırasında bir veritabanı hatası oluştu. Bilgileri kontrol edip tekrar deneyin.', [], 500);
+}
+
+/** Metni kırpar; sütuna sığmayacak kadar uzunsa anlaşılır bir hata verir. */
+function metin_sinirli(mixed $deger, int $enFazla, string $alan): string
+{
+    $metin = trim(is_scalar($deger) ? (string)$deger : '');
+    if (mb_strlen($metin, 'UTF-8') > $enFazla) {
+        throw new InvalidArgumentException("{$alan} en fazla {$enFazla} karakter olabilir.", 400);
+    }
+    return $metin;
+}
+
+/**
+ * Kullanıcı adını küçük harfe çevirir. Veritabanının Türkçe karşılaştırması I/ı ile i'yi
+ * ayrı saydığından "ILKER" ve "İLKER" burada "ilker" yapılır.
+ */
+function kullanici_adi_duzelt(string $ad): string
+{
+    return strtolower(strtr(trim($ad), ['İ' => 'i', 'ı' => 'i', 'I' => 'i']));
 }
 
 function app_debug_mi(): bool

@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_zorunlu(false);
     $form['isletme_adi'] = trim((string)($_POST['isletme_adi'] ?? ''));
     $form['ad_soyad'] = trim((string)($_POST['ad_soyad'] ?? ''));
-    $form['kullanici_adi'] = strtolower(trim((string)($_POST['kullanici_adi'] ?? '')));
+    $form['kullanici_adi'] = kullanici_adi_duzelt((string)($_POST['kullanici_adi'] ?? ''));
     $form['telefon'] = trim((string)($_POST['telefon'] ?? ''));
 
     $sonuc = uye_kayit_yap([

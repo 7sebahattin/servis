@@ -870,13 +870,15 @@ require __DIR__ . '/includes/layout_ust.php';
                 </div>
                 <div class="card-body">
                     <div class="grid-2">
+                        <?php if ($superAdmin): ?>
                         <div class="form-group">
                             <label class="form-label" for="ayar_uygulama_adi">Uygulama Adı</label>
                             <input type="text" class="form-control" id="ayar_uygulama_adi" name="uygulama_adi" placeholder="Servis Takip">
                         </div>
+                        <?php endif; ?>
                         <div class="form-group">
-                            <label class="form-label" for="ayar_dekont_onek">Varsayılan Makbuz Öneki</label>
-                            <input type="text" class="form-control" id="ayar_dekont_onek" name="dekont_onek" maxlength="16" placeholder="SRV" style="text-transform:uppercase;">
+                            <label class="form-label" for="ayar_dekont_onek"><?= $superAdmin ? 'Yeni İşletmeler İçin Makbuz Öneki' : 'Makbuz Öneki' ?></label>
+                            <input type="text" class="form-control" id="ayar_dekont_onek" name="dekont_onek" maxlength="8" placeholder="SRV" style="text-transform:uppercase;">
                             <div class="form-hint">Örn: SRV → SRV-202609-0001</div>
                         </div>
                         <div class="form-group">
@@ -892,7 +894,7 @@ require __DIR__ . '/includes/layout_ust.php';
                             <input type="text" inputmode="decimal" class="form-control tabular" id="ayar_aylik_ucret" name="varsayilan_aylik_ucret" placeholder="0,00">
                         </div>
                         <div class="form-group">
-                            <label class="form-label" for="ayar_para_birimi">Para Birimi Simgesi</label>
+                            <label class="form-label" for="ayar_para_birimi"><?= $superAdmin ? 'Yeni İşletmeler İçin Para Birimi' : 'Para Birimi Simgesi' ?></label>
                             <input type="text" class="form-control" id="ayar_para_birimi" name="para_birimi" maxlength="10" placeholder="₺">
                         </div>
                     </div>
@@ -957,7 +959,7 @@ require __DIR__ . '/includes/layout_ust.php';
                         <button type="button" class="tpl-chip alt" data-var="{odeme_yontemi}">{odeme_yontemi}</button>
                         <button type="button" class="tpl-chip alt" data-var="{isletme_ad}">{isletme_ad}</button>
                     </div>
-                    <div class="form-hint mb-2">Not: Sarı çipler kısaltılmış etiketler, gri çipler servis dekont/rapor motorunda birebir eşleşen tam etiketlerdir.</div>
+                    <div class="form-hint mb-2">Tüm alanlar üç şablonda da çalışır. Borç ve rapor mesajlarında {tutar} kalan borcu, {aylar} ödenmemiş ayları, makbuz alanları son ödemeyi yazar. Bilgi yoksa “-” görünür.</div>
 
                     <div class="form-group">
                         <label class="form-label" for="ayar_wa_dekont">Tahsilat Dekont Mesaj Şablonu</label>
@@ -1301,7 +1303,7 @@ require __DIR__ . '/includes/layout_ust.php';
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="isl_dekont_onek">Makbuz Öneki</label>
-                    <input type="text" class="form-control" id="isl_dekont_onek" name="dekont_onek" maxlength="16" placeholder="SRV" style="text-transform:uppercase;">
+                    <input type="text" class="form-control" id="isl_dekont_onek" name="dekont_onek" maxlength="8" placeholder="SRV" style="text-transform:uppercase;">
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="isl_para_birimi">Para Birimi</label>
@@ -2455,8 +2457,8 @@ require __DIR__ . '/includes/layout_ust.php';
         $('isl_banka').value = i ? (i.banka_adi || '') : '';
         $('isl_iban').value = i ? (i.iban || '') : '';
         $('isl_dekont_baslik').value = i ? (i.dekont_baslik || '') : '';
-        $('isl_dekont_onek').value = i ? (i.dekont_onek || 'SRV') : 'SRV';
-        $('isl_para_birimi').value = i ? (i.para_birimi || '₺') : '₺';
+        $('isl_dekont_onek').value = i ? (i.dekont_onek || 'SRV') : (state.data?.ayarlar?.dekont_onek || 'SRV');
+        $('isl_para_birimi').value = i ? (i.para_birimi || '₺') : (state.data?.ayarlar?.para_birimi || '₺');
         $('isl_dekont_alt_not').value = i ? (i.dekont_alt_not || '') : 'Ödemeniz için teşekkür ederiz.';
         if ($('isl_aktif')) $('isl_aktif').checked = i ? Number(i.aktif) === 1 : true;
         openModal('modalIsletme');
@@ -2469,7 +2471,7 @@ require __DIR__ . '/includes/layout_ust.php';
     function ayarlariFormaYukle() {
         const a = state.data?.ayarlar;
         if (!a || !$('formAyarlar')) return;
-        $('ayar_uygulama_adi').value = a.uygulama_adi || '';
+        if ($('ayar_uygulama_adi')) $('ayar_uygulama_adi').value = a.uygulama_adi || '';
         $('ayar_dekont_onek').value = a.dekont_onek || 'SRV';
         $('ayar_donem_bas').value = a.varsayilan_donem_baslangic || '';
         $('ayar_donem_bit').value = a.varsayilan_donem_bitis || '';
@@ -2855,7 +2857,6 @@ require __DIR__ . '/includes/layout_ust.php';
             btn.disabled = true;
             try {
                 const ayarlar = {
-                    uygulama_adi: $('ayar_uygulama_adi').value.trim(),
                     dekont_onek: $('ayar_dekont_onek').value.trim().toUpperCase(),
                     varsayilan_donem_baslangic: $('ayar_donem_bas').value,
                     varsayilan_donem_bitis: $('ayar_donem_bit').value,
@@ -2865,6 +2866,7 @@ require __DIR__ . '/includes/layout_ust.php';
                     whatsapp_borc_sablon: $('ayar_wa_borc').value,
                     whatsapp_rapor_sablon: $('ayar_wa_rapor').value,
                 };
+                if ($('ayar_uygulama_adi')) ayarlar.uygulama_adi = $('ayar_uygulama_adi').value.trim();
                 if ($('ayar_kayit_acik')) {
                     ayarlar.kayit_acik = $('ayar_kayit_acik').value;
                     ayarlar.kayit_onay_gerekli = $('ayar_kayit_onay').value;

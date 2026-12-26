@@ -26,6 +26,8 @@ function ozet_verileri(?int $isletmeId = null, ?string $ay = null): array
     $filtreIsletme = rapor_isletme_filtresi($isletmeId);
     $seciliAy = ($ay !== null && gecerli_ay_mi($ay)) ? $ay : date('Y-m');
     $bugun = db_today();
+    // Gecikme bugüne göredir; ekranda ileri bir ay seçmek henüz vadesi gelmemiş borcu geciken yapmaz
+    $buAy = date('Y-m');
 
     $ogrWhere = '';
     $ogrParams = [];
@@ -104,7 +106,7 @@ function ozet_verileri(?int $isletmeId = null, ?string $ay = null): array
 
         if ($kalanK > 0) {
             $borcluOgrenciler[$oid] = true;
-            if ($ym < $seciliAy) {
+            if ($ym < $buAy) {
                 $toplamGecikenK += $kalanK;
                 $gecikenOgrenciler[$oid] = true;
             }
@@ -228,7 +230,7 @@ function ozet_verileri(?int $isletmeId = null, ?string $ay = null): array
                 $ibK += $nK;
                 $ioK += $oK;
                 $ikK += $kK;
-                if ((string)$br['donem_ay'] < $seciliAy) {
+                if ((string)$br['donem_ay'] < $buAy) {
                     $igK += $kK;
                 }
             }
@@ -501,16 +503,15 @@ function alacak_raporu(array $filtre = []): array
     ];
 }
 
-function ogrenci_alacak_raporu(int $ogrenciId): ?array
+/** Öğrencinin borç hatırlatma ve alacak raporu mesajlarını işletmenin şablonlarıyla hazırlar. */
+function ogrenci_whatsapp_mesajlari(array $ogrenci, array $isletme): array
 {
-    $ogrenci = ogrenci_getir($ogrenciId);
-    if (!$ogrenci) {
-        return null;
-    }
-
     $isletmeId = (int)$ogrenci['isletme_id'];
-    $isletme = isletme_bilgisi($isletmeId);
     $paraBirimi = (string)($isletme['para_birimi'] ?: '₺');
+    $acikAylar = array_filter($ogrenci['borclar'], static fn(array $b): bool => $b['durum'] !== 'pasif' && $b['kalan_tutar'] > 0);
+    $gecerliOdemeler = array_filter($ogrenci['tahsilatlar'], static fn(array $t): bool => (int)$t['iptal'] === 0);
+    usort($gecerliOdemeler, static fn(array $a, array $b): int => [$b['odeme_tarihi'], $b['id']] <=> [$a['odeme_tarihi'], $a['id']]);
+    $sonOdeme = $gecerliOdemeler[0] ?? null;
 
     $raporSablon = ayar_getir(
         'whatsapp_rapor_sablon',
@@ -531,7 +532,33 @@ function ogrenci_alacak_raporu(int $ogrenciId): ?array
         'kalan_borc' => para_format((float)$ogrenci['kalan_borc'], $paraBirimi),
         'geciken_borc' => para_format((float)$ogrenci['geciken_borc'], $paraBirimi),
         'isletme_ad' => (string)$isletme['ad'],
+        'iban' => (string)$isletme['iban'],
+        // Bu mesajlarda "tutar" ve "aylar" ödenmesi beklenen borcu, makbuz alanları son ödemeyi anlatır
+        'tutar' => para_format((float)$ogrenci['kalan_borc'], $paraBirimi),
+        'aylar' => implode(', ', array_column($acikAylar, 'ay_adi')),
+        'makbuz_no' => (string)($sonOdeme['makbuz_no'] ?? ''),
+        'odeme_tarihi' => $sonOdeme ? tarih_format((string)$sonOdeme['odeme_tarihi']) : '',
+        'odeme_yontemi' => (string)($sonOdeme['odeme_yontemi_ad'] ?? ''),
     ];
+
+    return [
+        'rapor' => whatsapp_mesaji($raporSablon, $degiskenler),
+        'hatirlatma' => whatsapp_mesaji($hatirlatmaSablon, $degiskenler),
+    ];
+}
+
+function ogrenci_alacak_raporu(int $ogrenciId): ?array
+{
+    $ogrenci = ogrenci_getir($ogrenciId);
+    if (!$ogrenci) {
+        return null;
+    }
+
+    $isletmeId = (int)$ogrenci['isletme_id'];
+    $isletme = isletme_bilgisi($isletmeId);
+    $paraBirimi = (string)($isletme['para_birimi'] ?: '₺');
+
+    $mesajlar = ogrenci_whatsapp_mesajlari($ogrenci, $isletme);
 
     return [
         'olusturma_tarihi' => db_now(),
@@ -568,7 +595,7 @@ function ogrenci_alacak_raporu(int $ogrenciId): ?array
         ],
         'aylik_dokum' => $ogrenci['borclar'],
         'tahsilatlar' => $ogrenci['tahsilatlar'],
-        'whatsapp_mesaj' => sablon_doldur($raporSablon, $degiskenler),
-        'hatirlatma_mesaj' => sablon_doldur($hatirlatmaSablon, $degiskenler),
+        'whatsapp_mesaj' => $mesajlar['rapor'],
+        'hatirlatma_mesaj' => $mesajlar['hatirlatma'],
     ];
 }

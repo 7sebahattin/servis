@@ -99,7 +99,7 @@ require __DIR__ . '/includes/layout_ust.php';
             <div class="grid-2">
                 <div class="form-group">
                     <label class="form-label" for="odeme_tarihi">Ödeme Tarihi</label>
-                    <input id="odeme_tarihi" type="date" class="form-control" value="<?= e($bugun) ?>">
+                    <input id="odeme_tarihi" type="date" class="form-control" value="<?= e($bugun) ?>" max="<?= e($bugun) ?>">
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="odeme_aciklama">Açıklama (İsteğe Bağlı)</label>
@@ -208,6 +208,38 @@ $ekScript = <<<HTML
     var aktifOgrenci = null;
     var secimler = {}; // borc_id -> number (odenecek tutar)
     var sonMakbuz = null;
+    var bekleyenIstek = null; // yanıtı alınamamış tahsilat; aynen tekrarlanırsa ikinci makbuz kesilmez
+
+    function istekAnahtari(govde) {
+        var ozet = JSON.stringify(govde);
+        if (!bekleyenIstek || bekleyenIstek.ozet !== ozet) {
+            var b = crypto.getRandomValues(new Uint8Array(16));
+            bekleyenIstek = {
+                ozet: ozet,
+                anahtar: Array.from(b, function (x) { return x.toString(16).padStart(2, '0'); }).join('')
+            };
+        }
+        return bekleyenIstek.anahtar;
+    }
+
+    async function tahsilatGonder(govde) {
+        var anahtar = istekAnahtari(govde);
+        var gonder = function (ek) {
+            return ServisApp.api('api/tahsilat.php', {
+                method: 'POST', sessiz: true, body: Object.assign({ istek_anahtari: anahtar }, govde, ek)
+            });
+        };
+        try {
+            return await gonder({});
+        } catch (err) {
+            if (err.status !== 428) throw err;
+            if (!window.confirm(err.message + '\\n\\nYine de ikinci bir tahsilat kaydedilsin mi?')) {
+                err.vazgecildi = true;
+                throw err;
+            }
+            return await gonder({ tekrar_onay: 1 });
+        }
+    }
 
     var secimBolumu = document.getElementById('ogrenciSecimBolumu');
     var tahPaneli = document.getElementById('tahsilatPaneli');
@@ -528,17 +560,15 @@ $ekScript = <<<HTML
         var eski = kaydetBtn.textContent;
         kaydetBtn.textContent = 'Kaydediliyor…';
         try {
-            var res = await ServisApp.api('api/tahsilat.php', {
-                method: 'POST',
-                body: {
-                    islem: 'kaydet',
-                    ogrenci_id: aktifOgrenci.id,
-                    odeme_tarihi: document.getElementById('odeme_tarihi').value,
-                    odeme_yontemi_id: seciliYontemId || '',
-                    aciklama: document.getElementById('odeme_aciklama').value.trim(),
-                    kalemler: kalemler
-                }
+            var res = await tahsilatGonder({
+                islem: 'kaydet',
+                ogrenci_id: aktifOgrenci.id,
+                odeme_tarihi: document.getElementById('odeme_tarihi').value,
+                odeme_yontemi_id: seciliYontemId || '',
+                aciklama: document.getElementById('odeme_aciklama').value.trim(),
+                kalemler: kalemler
             });
+            bekleyenIstek = null;
             sonMakbuz = res.veri;
             var birim = (sonMakbuz && sonMakbuz.para_birimi) || aktifOgrenci.para_birimi || '₺';
             document.getElementById('bsTutar').textContent = ServisApp.para(sonMakbuz.toplam_tutar, birim);
@@ -551,6 +581,7 @@ $ekScript = <<<HTML
             await ogrenciSec(aktifOgrenci.id);
             ServisApp.modalAc('tahsilatBasariModal');
         } catch (err) {
+            if (!err.vazgecildi) ServisApp.toast(err.message, 'danger');
             kaydetBtn.disabled = false;
         } finally {
             kaydetBtn.textContent = eski;

@@ -131,7 +131,7 @@ function tanim_kaydet(array $veri, ?int $id = null): int
         throw new InvalidArgumentException('Geçersiz tanım tipi.', 400);
     }
 
-    $ad = trim((string)($veri['ad'] ?? ($mevcut['ad'] ?? '')));
+    $ad = metin_sinirli($veri['ad'] ?? ($mevcut['ad'] ?? ''), 150, 'Tanım adı');
     if ($ad === '') {
         throw new InvalidArgumentException('Tanım adı zorunludur.', 400);
     }
@@ -154,7 +154,7 @@ function tanim_kaydet(array $veri, ?int $id = null): int
     }
 
     $kod = trim((string)($veri['kod'] ?? ($mevcut['kod'] ?? '')));
-    $kod = $kod !== '' ? slug_kod($kod) : slug_kod($ad);
+    $kod = rtrim(substr($kod !== '' ? slug_kod($kod) : slug_kod($ad), 0, 60), '_');
 
     $degerJson = $mevcut['deger_json'] ?? null;
     if (array_key_exists('deger_json', $veri) || array_key_exists('deger', $veri)) {

@@ -135,6 +135,7 @@ Tüm işletmelerde ortaktır; yalnızca Süper Yönetici değiştirebilir.
 - `iptal_eden_id` INT NULL
 - `olusturan_kullanici_id` INT NULL
 - `olusturma_tarihi` DATETIME NOT NULL
+- `istek_anahtari` VARCHAR(64) NULL (göç 005) — `ogrenci_id` ile birlikte UNIQUE; aynı istek tekrar gelirse ilk makbuz döner
 
 ### `tahsilat_kalemleri`
 - `id` INT PK AUTO_INCREMENT
@@ -215,7 +216,7 @@ Tüm işletmelerde ortaktır; yalnızca Süper Yönetici değiştirebilir.
 - `api/tahsilat.php`:
   - `GET ?islem=makbuz&id=...`
   - `GET ?islem=son&limit=15`
-  - `POST islem=kaydet`
+  - `POST islem=kaydet` (`istek_anahtari` isteğe bağlı; son 10 dakikada aynı tutar varsa 428 döner, `tekrar_onay=1` ile kaydedilir)
   - `POST islem=iptal`
   - `POST islem=borc_duzenle` (indirim, tutar, pasif/aktif)
 - `api/raporlar.php`:

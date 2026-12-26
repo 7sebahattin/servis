@@ -660,7 +660,7 @@ function ogrenci_kaydet(array $veri, ?int $id = null, ?array &$senkron = null): 
         }
     }
 
-    $adSoyad = trim((string)($veri['ad_soyad'] ?? ($mevcut['ad_soyad'] ?? '')));
+    $adSoyad = metin_sinirli($veri['ad_soyad'] ?? ($mevcut['ad_soyad'] ?? ''), 150, 'Öğrenci adı soyadı');
     if ($adSoyad === '') {
         throw new InvalidArgumentException('Öğrenci adı soyadı zorunludur.', 400);
     }
@@ -675,22 +675,6 @@ function ogrenci_kaydet(array $veri, ?int $id = null, ?array &$senkron = null): 
         $gecerliAy = date('Y-m');
     } elseif (!gecerli_ay_mi($gecerliAy)) {
         throw new InvalidArgumentException('Yeni ücretin başlayacağı ay geçerli olmalıdır (YYYY-AA).', 400);
-    }
-
-    $varsayilanBas = ayar_getir('varsayilan_donem_baslangic', '2026-09-01');
-    $varsayilanBit = ayar_getir('varsayilan_donem_bitis', '2027-06-30');
-    $baslangic = trim((string)($veri['donem_baslangic'] ?? ($mevcut['donem_baslangic'] ?? $varsayilanBas)));
-    $bitis = trim((string)($veri['donem_bitis'] ?? ($mevcut['donem_bitis'] ?? $varsayilanBit)));
-
-    if (!gecerli_tarih_mi($baslangic) || !gecerli_tarih_mi($bitis)) {
-        throw new InvalidArgumentException('Dönem başlangıç ve bitiş tarihleri geçerli olmalıdır (YYYY-AA-GG).', 400);
-    }
-    if ($baslangic > $bitis) {
-        throw new InvalidArgumentException('Dönem başlangıç tarihi bitiş tarihinden sonra olamaz.', 400);
-    }
-    $aylar = ay_araligi_uret($baslangic, $bitis);
-    if (empty($aylar)) {
-        throw new InvalidArgumentException('Geçerli bir dönem aralığı oluşturulamadı.', 400);
     }
 
     if ($mevcut) {
@@ -710,10 +694,31 @@ function ogrenci_kaydet(array $veri, ?int $id = null, ?array &$senkron = null): 
         $isletmeId = hedef_isletme_id_coz($istenenIsletme);
     }
 
-    $telefon = trim((string)($veri['telefon'] ?? ($mevcut['telefon'] ?? '')));
-    $veliAd = trim((string)($veri['veli_ad_soyad'] ?? ($mevcut['veli_ad_soyad'] ?? '')));
-    $veliTel = trim((string)($veri['veli_telefon'] ?? ($mevcut['veli_telefon'] ?? '')));
-    $adres = trim((string)($veri['adres'] ?? ($mevcut['adres'] ?? '')));
+    $varsayilanBas = ayar_getir('varsayilan_donem_baslangic', '2026-09-01', $isletmeId);
+    $varsayilanBit = ayar_getir('varsayilan_donem_bitis', '2027-06-30', $isletmeId);
+    $baslangic = trim((string)($veri['donem_baslangic'] ?? ($mevcut['donem_baslangic'] ?? $varsayilanBas)));
+    $bitis = trim((string)($veri['donem_bitis'] ?? ($mevcut['donem_bitis'] ?? $varsayilanBit)));
+
+    if (!gecerli_tarih_mi($baslangic) || !gecerli_tarih_mi($bitis)) {
+        throw new InvalidArgumentException('Dönem başlangıç ve bitiş tarihleri geçerli olmalıdır (YYYY-AA-GG).', 400);
+    }
+    if ($baslangic > $bitis) {
+        throw new InvalidArgumentException('Dönem başlangıç tarihi bitiş tarihinden sonra olamaz.', 400);
+    }
+    // Mevcut uzun dönemli kayıtların diğer bilgileri düzenlenebilsin diye yalnızca dönem değişince bakılır
+    $donemDegisti = !$mevcut || $baslangic !== (string)$mevcut['donem_baslangic'] || $bitis !== (string)$mevcut['donem_bitis'];
+    if ($donemDegisti && ay_sayisi($baslangic, $bitis) > EN_FAZLA_DONEM_AYI) {
+        throw new InvalidArgumentException('Dönem en fazla ' . EN_FAZLA_DONEM_AYI . ' ay olabilir. Tarihleri kontrol edin.', 400);
+    }
+    $aylar = ay_araligi_uret($baslangic, $bitis);
+    if (empty($aylar)) {
+        throw new InvalidArgumentException('Geçerli bir dönem aralığı oluşturulamadı.', 400);
+    }
+
+    $telefon = metin_sinirli($veri['telefon'] ?? ($mevcut['telefon'] ?? ''), 30, 'Telefon');
+    $veliAd = metin_sinirli($veri['veli_ad_soyad'] ?? ($mevcut['veli_ad_soyad'] ?? ''), 150, 'Veli adı soyadı');
+    $veliTel = metin_sinirli($veri['veli_telefon'] ?? ($mevcut['veli_telefon'] ?? ''), 30, 'Veli telefonu');
+    $adres = metin_sinirli($veri['adres'] ?? ($mevcut['adres'] ?? ''), 255, 'Adres');
     $notlar = array_key_exists('notlar', $veri)
         ? trim((string)($veri['notlar'] ?? ''))
         : (string)($mevcut['notlar'] ?? '');

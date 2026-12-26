@@ -60,6 +60,7 @@ try {
 
             $json = istek_json();
             $kaynak = !empty($json) ? $json : $_POST;
+            $kaynak['benzer_kontrol'] = empty($kaynak['tekrar_onay']);
             $makbuz = tahsilat_kaydet($kaynak);
             json_yanit(true, 'Tahsilat kaydedildi ve makbuz oluşturuldu.', $makbuz);
 
@@ -103,6 +104,8 @@ try {
         default:
             json_yanit(false, 'Geçersiz işlem parametresi.', [], 400);
     }
+} catch (PDOException $e) {
+    vt_hatasi_yanitla($e, 'api/tahsilat');
 } catch (InvalidArgumentException | RuntimeException $e) {
     json_yanit(false, $e->getMessage(), [], hata_kodu_ayikla($e, 400));
 } catch (Throwable $e) {
