@@ -663,7 +663,12 @@ function uye_kayit_yap(array $veri): array
     $onayGerekli = ayar_getir('kayit_onay_gerekli', '0', 0) === '1';
     $kullaniciAktif = $onayGerekli ? 0 : 1;
 
-    $temizOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $isletmeAdi) ?: '') ?? '');
+    $trMap = [
+        'Ç' => 'C', 'ç' => 'c', 'Ğ' => 'G', 'ğ' => 'g', 'İ' => 'I', 'ı' => 'i',
+        'Ö' => 'O', 'ö' => 'o', 'Ş' => 'S', 'ş' => 's', 'Ü' => 'U', 'ü' => 'u',
+    ];
+    $asciiAd = strtr($isletmeAdi, $trMap);
+    $temizOnek = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $asciiAd) ?? '');
     $dekontOnek = substr($temizOnek, 0, 3);
     if (strlen($dekontOnek) < 2) {
         $dekontOnek = makbuz_onek_duzelt(ayar_getir('dekont_onek', 'SRV', 0));

@@ -39,6 +39,11 @@ if (app_debug_mi()) {
 }
 
 if (PHP_SAPI !== 'cli') {
+    if (!headers_sent()) {
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        header('Pragma: no-cache');
+        header('X-LiteSpeed-Cache-Control: no-cache');
+    }
     oturum_baslat();
 }
 
