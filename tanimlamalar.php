@@ -984,6 +984,12 @@ require __DIR__ . '/includes/layout_ust.php';
     <!-- ================= SEKME 6: DENETİM KAYITLARI (LOG) ================= -->
     <?php if ($yetkiDenetim): ?>
     <section class="tab-panel <?= $aktifSekme === 'denetim' ? 'active' : '' ?>" id="panel-denetim" data-panel="denetim">
+        <?php if ($superAdmin): ?>
+            <div class="row-between mb-2" style="flex-wrap:wrap;">
+                <span class="text-sm text-muted">Bozuk bakiye, şüpheli ücret ve benzeri kayıtları listeler; hiçbir şeyi değiştirmez.</span>
+                <a class="btn btn-ghost" href="veri_kontrol.php">Veri Kontrolü</a>
+            </div>
+        <?php endif; ?>
         <div class="card mb-2">
             <div class="card-body">
                 <div class="grid-2 mb-2">

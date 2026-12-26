@@ -1080,6 +1080,92 @@ try {
     assert_same($yonBId, aktif_kullanici(true)['id'] ?? null, 'Şifresini değiştiren kişinin kendi oturumu açık kaldı');
     assert_true(!array_key_exists('sifre_hash', aktif_kullanici()), 'Şifre hash bilgisi kullanıcı verisinde taşınmıyor');
 
+
+    // =========================================================================
+    // 12. VERİ KONTROLÜ (SALT OKUNUR)
+    // =========================================================================
+    test_etiket('12. Veri Kontrolü (veri_kontrol.php) — yalnızca listeler');
+    require_once $kokDizin . '/includes/veri_kontrol_servis.php';
+    cli_oturum_ayarla($superAdminId);
+
+    $vk = static function (): array {
+        $harita = [];
+        foreach (veri_kontrol_calistir() as $k) {
+            $harita[$k['kod']] = $k['satirlar'];
+        }
+        return $harita;
+    };
+    $vkVar = static function (array $satirlar, string ...$aranan): bool {
+        foreach ($satirlar as $s) {
+            $metin = implode(' | ', $s);
+            if (array_filter($aranan, static fn(string $a): bool => !str_contains($metin, $a)) === []) {
+                return true;
+            }
+        }
+        return false;
+    };
+    $temiz = $vk();
+    assert_same([], $temiz['bakiye'], 'Sağlam veride bozuk bakiye bulunmadı');
+    assert_same([], $temiz['makbuz_toplam'], 'Sağlam veride hatalı makbuz toplamı bulunmadı');
+    assert_same([], $temiz['borc_durum'], 'Sağlam veride tutarsız ay bulunmadı');
+
+    $vkOgr = static fn(string $ad, mixed $ucret, string $bas = '2026-09-01', string $bit = '2027-06-30'): int => ogrenci_kaydet([
+        'isletme_id' => $isletmeCId, 'ad_soyad' => $ad, 'aylik_ucret' => $ucret, 'donem_baslangic' => $bas, 'donem_bitis' => $bit,
+    ]);
+    $bozuk = $vkOgr('VK Bozuk', 2500);
+    $borcId = (int)ogrenci_getir($bozuk)['borclar'][0]['id'];
+    $vkM = tahsilat_kaydet(['ogrenci_id' => $bozuk, 'odeme_tarihi' => '2099-01-01', 'kalemler' => [['borc_id' => $borcId, 'tutar' => 1.5]]]);
+    $vkM2 = tahsilat_kaydet(['ogrenci_id' => $bozuk, 'odeme_tarihi' => db_today(), 'kalemler' => [['borc_id' => $borcId, 'tutar' => 1.5]]]);
+    $pdo->exec("UPDATE ogrenci_aylik_borclar SET odenen = 100 WHERE id = {$borcId}");
+    $pdo->exec("UPDATE tahsilatlar SET toplam_tutar = 7 WHERE id = {$vkM2['id']}");
+    $vkOgr('VK Ucuz', 2.5);
+    $vkOgr('VK Pahali', 250050);
+
+    $pasif = $vkOgr('VK Pasif', 1000, '2020-01-01', '2020-02-29');
+    ogrenci_durum_degistir($pasif, false);
+
+    $zam = $vkOgr('VK Zam', 2000, '2020-01-01', '2020-03-31');
+    borc_guncelle((int)ogrenci_getir($zam)['borclar'][1]['id'], ['tutar' => 1500]);
+    $pdo->exec("UPDATE ogrenci_aylik_borclar SET olusturma_tarihi = '2020-01-01 00:00:00' WHERE ogrenci_id = {$zam}");
+    ogrenci_kaydet(['aylik_ucret' => 3000], $zam);
+
+    $uzat = $vkOgr('VK Uzat', 1000, '2026-09-01', '2026-10-31');
+    ogrenci_kaydet(['aktif' => 0, 'donem_bitis' => '2026-11-30'], $uzat);
+    ogrenci_kaydet(['aktif' => 1], $uzat);
+    borc_guncelle((int)ogrenci_getir($uzat)['borclar'][0]['id'], ['durum' => 'pasif']);
+
+    cli_oturum_ayarla($yonBId);
+    denetim_yaz('rol_guncelle', 'roller', (int)$rolHarita['sofor'], ['kod' => 'sofor', 'ad' => 'Şoför']);
+    cli_oturum_ayarla($superAdminId);
+
+    $ozetCek = static fn(): string => md5(json_encode(array_map(
+        static fn(string $t): array => $pdo->query("SELECT * FROM {$t}")->fetchAll(),
+        ['ogrenciler', 'ogrenci_aylik_borclar', 'tahsilatlar', 'tahsilat_kalemleri', 'roller', 'denetim_kayitlari']
+    )));
+    $once = $ozetCek();
+    $b = $vk();
+    assert_same($once, $ozetCek(), 'Kontrol hiçbir kaydı değiştirmedi');
+    assert_same(1, count($b['bakiye']), 'Yalnızca bozulan bakiye listelendi');
+    assert_true($vkVar($b['bakiye'], 'VK Bozuk', '100,00', '3,00', '97,00'), 'Bozuk bakiye doğru tutarlarla listelendi');
+    assert_same(1, count($b['makbuz_toplam']), 'Toplamı tutmayan makbuz bulundu');
+    assert_true($vkVar($b['ucret'], 'VK Ucuz', '2.500,00'), 'Çok düşük ücret bulundu (2,50 -> 2.500)');
+    assert_true($vkVar($b['ucret'], 'VK Pahali', '2.500,50'), 'Çok yüksek ücret bulundu (250.050 -> 2.500,50)');
+    assert_true($vkVar($b['kucuk_tahsilat'], 'VK Bozuk', '1,50', '1.500,00'), 'Çok küçük tahsilat bulundu');
+    assert_true($vkVar($b['tahsilat_bilgi'], 'VK Bozuk', 'ileride', 'boş'), 'İleri tarihli ve yöntemsiz tahsilat bulundu');
+    assert_true($vkVar($b['pasif_ogrenci'], 'VK Pasif', '2.000,00'), 'Borcu süren pasif öğrenci bulundu');
+    assert_true($vkVar($b['ucret_degisikligi'], 'VK Zam', 'Ocak 2020, Mart 2020', 'Şubat 2020 (1.500,00 idi)'), 'Geçmişe işleyen ücret değişikliği ve silinen özel tutar bulundu');
+    assert_true($vkVar($b['aktif_pasif_ay'], 'VK Uzat | Kasım 2026 |'), 'Aktif öğrencide borçlanmamış ay bulundu, elle pasif yapılan ay listelenmedi');
+    assert_true($vkVar($b['roller'], 'Şoför', 'yonetici_b'), 'Yetkisiz rol değişikliği bulundu');
+    $pdo->exec("UPDATE tahsilatlar SET toplam_tutar = 1.5 WHERE id = {$vkM2['id']}");
+    assert_true($vkVar($vk()['cift_tahsilat'], $vkM['makbuz_no'], $vkM2['makbuz_no']), 'Çift tahsilat bulundu');
+
+    $sayfa = http_istek($baseUrl, 'veri_kontrol.php', 'GET', null, $superCookie);
+    assert_true($sayfa['status'] === 200 && str_contains($sayfa['body'], 'VK Bozuk'), 'Süper Yönetici veri kontrol sayfasını açtı');
+    $vkCookie = $tmpDizin . '/cookie_vk.txt';
+    http_giris_yap($baseUrl, $vkCookie, 'yonetici_b', 'DahaYeni123');
+    $yasak = http_istek($baseUrl, 'veri_kontrol.php', 'GET', null, $vkCookie);
+    assert_true($yasak['status'] === 403 && !str_contains($yasak['body'], 'VK Bozuk'), 'İşletme yöneticisi veri kontrol sayfasını açamaz (403)');
+
 } catch (Throwable $e) {
     $testSayac['toplam']++;
     $testSayac['basarisiz']++;

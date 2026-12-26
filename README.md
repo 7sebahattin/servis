@@ -78,6 +78,7 @@ define('APP_DEBUG', true);
 ## Dizin Yapısı
 - `api/` — JSON API uç noktaları (`ogrenciler.php`, `tahsilat.php`, `raporlar.php`, `ozet.php`, `tanimlamalar.php`)
 - `includes/` — Çekirdek altyapı, kimlik doğrulama, RBAC, denetim günlüğü ve iş servisleri
+- `veri_kontrol.php` — Yanlış/şüpheli kayıtları listeleyen salt okunur Süper Yönetici sayfası (CLI: `php veri_kontrol.php`)
 - `semalar/` — MySQL 8 DDL şema dosyaları (`001_ilk_sema.sql`)
 - `storage/` — Yerel SQLite veritabanı ve günlük dosyaları (HTTP erişimine kapalı)
 - `kurulum.php` — Tek seferlik ilk kurulum ekranı
