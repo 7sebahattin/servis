@@ -41,33 +41,34 @@ jobs:
 
       - name: FTPS ile sunucuya dağıt (lftp TLS)
         env:
-          FTP_USER: ${{ secrets.FTP_USER }}
-          FTP_PASS: ${{ secrets.FTP_PASS }}
+          FTP_USER: ${{ secrets.FTP_USERNAME || secrets.FTP_USER }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD || secrets.FTP_PASS }}
           SECRET_FTP_HOST: ${{ secrets.FTP_HOST }}
         run: |
           set -euo pipefail
           HOST="${SECRET_FTP_HOST:-$FTP_HOST}"
           if [ -z "${FTP_USER:-}" ] || [ -z "${FTP_PASS:-}" ]; then
-            echo "Hata: FTP_USER ve FTP_PASS repository secret değerleri tanımlı olmalıdır." >&2
+            echo "Hata: FTP_USERNAME ve FTP_PASSWORD repository secret değerleri tanımlı olmalıdır." >&2
             exit 1
           fi
 
-          lftp -u "$FTP_USER","$FTP_PASS" "$HOST" <<EOF
-          set cmd:fail-exit yes
+          lftp -u "$FTP_USER,$FTP_PASS" "ftp://$HOST:21" <<EOF
+          set cmd:fail-exit true
           set ftp:ssl-force true
           set ftp:ssl-allow true
           set ftp:ssl-protect-data true
-          set ssl:verify-certificate false
+          set ssl:verify-certificate no
           set ftp:passive-mode true
+          set ftp:prefer-epsv false
           set net:timeout 30
-          set net:max-retries 3
-          set net:reconnect-interval-base 5
+          set net:max-retries 5
+          set net:reconnect-interval-base 8
+          set net:reconnect-interval-multiplier 1.5
           mkdir -p "$REMOTE_DIR"
-          mirror --reverse --verbose --delete --parallel=2 \
-            --exclude-glob .git \
-            --exclude-glob .git/ \
-            --exclude-glob .github \
-            --exclude-glob .github/ \
+          mirror --reverse --verbose --no-perms --delete --parallel=2 \
+            --exclude '^\.git' \
+            --exclude '^\.well-known/' \
+            --exclude '^cgi-bin/' \
             --exclude-glob .gitignore \
             --exclude-glob .env \
             --exclude-glob .env.* \
@@ -85,6 +86,7 @@ jobs:
             --exclude-glob '*.db' \
             --exclude-glob '*.log' \
             --exclude-glob node_modules/ \
-            ./ "$REMOTE_DIR"
+            ./ "$REMOTE_DIR/"
           bye
           EOF
+
