@@ -9,6 +9,10 @@ declare(strict_types=1);
  *
  * Kullanım:
  *   php tests/run_tests.php
+ *
+ * MySQL ile (yalnızca adı "_test" ile biten BOŞ bir veritabanında çalışır):
+ *   SERVIS_TEST_DB=mysql SERVIS_DB_HOST=127.0.0.1 SERVIS_DB_NAME=servis_test \
+ *   SERVIS_DB_USER=... SERVIS_DB_PASS=... php tests/run_tests.php
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -28,10 +32,15 @@ mkdir($sessionDizin, 0700, true);
 ini_set('session.save_path', $sessionDizin);
 
 $sqliteYol = $tmpDizin . '/test.sqlite';
-putenv('SERVIS_DB_DRIVER=sqlite');
+$testSurucu = getenv('SERVIS_TEST_DB') === 'mysql' ? 'mysql' : 'sqlite';
+if ($testSurucu === 'mysql' && !str_ends_with((string)getenv('SERVIS_DB_NAME'), '_test')) {
+    fwrite(STDERR, "MySQL testleri yalnızca adı \"_test\" ile biten bir veritabanında çalışır (SERVIS_DB_NAME).\n");
+    exit(1);
+}
+putenv('SERVIS_DB_DRIVER=' . $testSurucu);
 putenv('SERVIS_SQLITE_PATH=' . $sqliteYol);
 putenv('SERVIS_APP_DEBUG=1');
-$_ENV['SERVIS_DB_DRIVER'] = 'sqlite';
+$_ENV['SERVIS_DB_DRIVER'] = $testSurucu;
 $_ENV['SERVIS_SQLITE_PATH'] = $sqliteYol;
 $_ENV['SERVIS_APP_DEBUG'] = '1';
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
@@ -171,9 +180,9 @@ function php_sunucusu_baslat(string $kokDizin, string $sqliteYol, int $port): mi
         $port,
         escapeshellarg($kokDizin)
     );
-    $env = array_merge($_ENV, [
+    $env = array_merge(getenv(), $_ENV, [
         'PATH' => getenv('PATH') ?: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
-        'SERVIS_DB_DRIVER' => 'sqlite',
+        'SERVIS_DB_DRIVER' => (string)getenv('SERVIS_DB_DRIVER'),
         'SERVIS_SQLITE_PATH' => $sqliteYol,
         'SERVIS_APP_DEBUG' => '1',
     ]);
@@ -310,7 +319,10 @@ try {
     // =========================================================================
     test_etiket('1. Şema Göçü (goc_calistir), Idempotency ve Başlangıç Tanımları');
 
-    assert_true(db_is_sqlite(), 'Test ortamı izole SQLite sürücüsünü kullanıyor');
+    assert_same($testSurucu === 'sqlite', db_is_sqlite(), "Test ortamı seçilen sürücüyü kullanıyor: {$testSurucu}");
+    if (!db_is_sqlite() && db()->query('SHOW TABLES')->fetch()) {
+        throw new RuntimeException('Test veritabanı boş değil; mevcut verilere dokunulmadı.');
+    }
     assert_true(goc_gerekli_mi(), 'Başlangıçta şema göçü gerekli');
     assert_true(kurulum_gerekli_mi(), 'Başlangıçta kurulum gerekli (sıfır kullanıcı)');
 

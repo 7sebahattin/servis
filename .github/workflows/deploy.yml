@@ -1,23 +1,38 @@
-name: FTPS Deploy (servis.scai.tr)
+name: Test ve FTPS Deploy (servis.scai.tr)
 
 on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: deploy-servis-scai-tr
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 jobs:
-  deploy:
-    name: PHP Sözdizimi Kontrolü ve FTPS Dağıtımı
+  test:
+    name: Testler (${{ matrix.db }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [sqlite, mysql]
 
-    env:
-      FTP_HOST: ftp.derspros.com.tr
-      REMOTE_DIR: servis.scai.tr
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_DATABASE: servis_test
+          MYSQL_USER: servis
+          MYSQL_PASSWORD: servis
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uservis -pservis"
+          --health-interval=5s --health-timeout=5s --health-retries=30
 
     steps:
       - name: Depoyu indir
@@ -27,12 +42,65 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
+          extensions: pdo_mysql, pdo_sqlite, mbstring, curl
           tools: none
 
       - name: PHP sözdizimi kontrolü (php -l)
         run: |
           set -euo pipefail
           find . -type f -name '*.php' -not -path './.git/*' -print0 | xargs -0 -n1 php -l
+
+      - name: Testleri çalıştır
+        env:
+          SERVIS_TEST_DB: ${{ matrix.db }}
+          SERVIS_DB_HOST: 127.0.0.1
+          SERVIS_DB_PORT: '3306'
+          SERVIS_DB_NAME: servis_test
+          SERVIS_DB_USER: servis
+          SERVIS_DB_PASS: servis
+        run: php tests/run_tests.php
+
+  sertifika:
+    name: FTPS sertifikası
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HOST: ${{ secrets.FTP_HOST || 'ftp.derspros.com.tr' }}
+    steps:
+      - name: Sunucu sertifikasını doğrula
+        run: |
+          set -uo pipefail
+          for deneme in 1 2 3; do
+            if timeout 30 openssl s_client -connect "$HOST:21" -starttls ftp \
+              -servername "$HOST" -verify_hostname "$HOST" -verify_return_error \
+              </dev/null >sonuc.txt 2>&1; then
+              openssl x509 -in sonuc.txt -noout -subject -issuer -enddate
+              exit 0
+            fi
+            sleep 5
+          done
+          grep -iE 'verif|error|subject|issuer|connect' sonuc.txt || true
+          openssl x509 -in sonuc.txt -noout -subject -issuer -enddate -ext subjectAltName || true
+          echo "::error::FTPS sunucusunun sertifikası doğrulanamadı. FTP_HOST, sertifikadaki adla aynı olmalı ve sertifika geçerli olmalı."
+          exit 1
+
+  deploy:
+    name: FTPS Dağıtımı
+    needs: [test, sertifika]
+    # Yalnızca main dalı canlıya gider; pull request'lerde sadece testler çalışır
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-servis-scai-tr
+      cancel-in-progress: false
+
+    env:
+      FTP_HOST: ftp.derspros.com.tr
+      REMOTE_DIR: servis.scai.tr
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
 
       - name: lftp kurulumu
         run: |
@@ -57,7 +125,8 @@ jobs:
           set ftp:ssl-force true
           set ftp:ssl-allow true
           set ftp:ssl-protect-data true
-          set ssl:verify-certificate no
+          set ssl:verify-certificate yes
+          set ssl:check-hostname yes
           set ftp:passive-mode true
           set ftp:prefer-epsv false
           set net:timeout 30
